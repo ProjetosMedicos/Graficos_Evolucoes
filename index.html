@@ -1,0 +1,684 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="description" content="Acompanhamento diário offline de sinais vitais de enfermaria, sem backend e sem armazenamento de nomes completos.">
+  <meta name="theme-color" content="#F2F2F7">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="Sinais Vitais">
+  <title>Sinais Vitais — Enfermaria</title>
+
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="icon" type="image/svg+xml" href="./icons/icon.svg">
+  <link rel="apple-touch-icon" sizes="180x180" href="./icons/apple-touch-icon-180.png">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <header class="app-header">
+    <div class="app-header-inner">
+      <div class="brand-group">
+        <img class="brand-icon" src="./icons/icon.svg" alt="" width="30" height="30">
+        <div>
+          <h1 class="app-title">Sinais Vitais</h1>
+          <span class="offline-dot-label" id="localStatusLabel">100% local · sem nomes</span>
+        </div>
+      </div>
+      <div class="header-actions">
+        <button type="button" class="icon-btn" id="btnOpenBeds" aria-label="Gerenciar leitos">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M2 17V7"/><path d="M2 12h20v5"/><path d="M22 17v-3a2 2 0 0 0-2-2H8"/><path d="M6 12V9a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1v3"/>
+          </svg>
+          <span>Leitos</span>
+        </button>
+        <button type="button" class="icon-btn" id="btnOpenBackup" aria-label="Backup e Restaurar JSON">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/>
+          </svg>
+          <span>Backup</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <nav class="bed-strip-wrap" aria-label="Seleção rápida de leito">
+    <div class="bed-strip" id="bedStrip"></div>
+  </nav>
+
+  <main class="app-main">
+    <!-- Active Bed Banner -->
+    <section class="active-bed-card" id="activeBedCard" aria-live="polite">
+      <div class="bed-meta">
+        <div class="bed-title-row">
+          <h2 class="bed-name" id="activeBedName">Leito 01</h2>
+          <span class="tag-badge" id="activeBedTag" hidden></span>
+        </div>
+        <p class="bed-sub tabular" id="activeBedSub">Nenhum sinal vital registrado</p>
+      </div>
+      <div class="bed-quick-actions">
+        <button type="button" class="chip-btn" id="btnEditActiveBed">Editar</button>
+        <button type="button" class="chip-btn danger" id="btnDischargeActiveBed">Alta</button>
+      </div>
+    </section>
+
+    <!-- No Active Beds State -->
+    <section class="card empty-state" id="noActiveBedState" hidden>
+      <div class="empty-state-icon">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M2 17V7"/><path d="M2 12h20v5"/><path d="M22 17v-3a2 2 0 0 0-2-2H8"/>
+        </svg>
+      </div>
+      <h3>Nenhum leito ativo</h3>
+      <p>Crie um novo leito ou restaure um leito arquivado para começar a acompanhar os sinais vitais.</p>
+      <div class="btn-row">
+        <button type="button" class="btn btn-primary" id="btnEmptyCreateBed">+ Novo leito</button>
+        <button type="button" class="btn btn-secondary" id="btnEmptyManageBeds">Ver arquivados</button>
+      </div>
+    </section>
+
+    <!-- TAB 1: REGISTRAR -->
+    <section id="viewRegistrar" class="tab-view">
+      <div class="privacy-note">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>
+        </svg>
+        <span><strong>Privacidade garantida:</strong> todos os dados ficam apenas neste navegador. Não use nome completo — identifique apenas por leito e tag curta.</span>
+      </div>
+
+      <div class="segmented" role="tablist" aria-label="Modo de entrada">
+        <button type="button" role="tab" id="modeBtnOcr" data-entry-mode="ocr" class="active" aria-selected="true">Print / Foto</button>
+        <button type="button" role="tab" id="modeBtnText" data-entry-mode="text" aria-selected="false">Colar Texto</button>
+        <button type="button" role="tab" id="modeBtnManual" data-entry-mode="manual" aria-selected="false">Manual</button>
+      </div>
+
+      <!-- Mode: OCR -->
+      <div id="entryPaneOcr" class="card">
+        <h3 class="card-title">Ler print ou foto da tabela</h3>
+        <p class="card-desc">A imagem é tratada localmente (cinza, contraste, redução de <em>moiré</em> e 2× para baixa resolução) antes do OCR com Tesseract.js.</p>
+
+        <div class="ocr-lang-row">
+          <span class="ocr-lang-label">Idioma do OCR</span>
+          <div class="segmented compact" style="min-width:168px;">
+            <button type="button" class="active" data-ocr-lang="por">Português</button>
+            <button type="button" data-ocr-lang="eng">Inglês</button>
+          </div>
+        </div>
+
+        <div class="ocr-drop">
+          <div class="ocr-drop-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="8.5" cy="10" r="1.5"/><path d="m21 15-5-5L5 19"/>
+            </svg>
+          </div>
+          <p class="ocr-drop-title">Envie o print da tabela de sinais vitais</p>
+          <p class="ocr-drop-sub">Colunas: Data/Hora · GLICE · TEMP · F.C. · PAS/PAD · PAM · SpO₂ · F.R.</p>
+          <input type="file" id="ocrFileInput" accept="image/*" hidden>
+          <input type="file" id="ocrCameraInput" accept="image/*" capture="environment" hidden>
+          <div class="btn-row" style="margin-top:0;">
+            <button type="button" class="btn btn-primary" id="btnChooseOcrImage">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+              Escolher foto / print
+            </button>
+          </div>
+          <div class="btn-row">
+            <button type="button" class="btn btn-secondary btn-sm" id="btnCaptureOcrCamera">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
+              Tirar foto da tela
+            </button>
+          </div>
+        </div>
+
+        <div id="ocrProgressBox" class="ocr-progress" hidden>
+          <div class="ocr-progress-top">
+            <span id="ocrProgressStatus">Preparando imagem...</span>
+            <span class="tabular" id="ocrProgressPct">0%</span>
+          </div>
+          <div class="progress-track">
+            <div class="progress-fill" id="ocrProgressFill"></div>
+          </div>
+        </div>
+
+        <div id="ocrErrorBox" class="error-note" hidden>
+          <div id="ocrErrorText"></div>
+          <button type="button" class="btn btn-secondary btn-sm" id="btnOcrFallbackText">Ir para "Colar Texto"</button>
+        </div>
+
+        <ul class="ocr-tips">
+          <li>Recorte apenas a área da tabela antes de enviar para melhorar a precisão.</li>
+          <li>Na 1ª utilização, é preciso internet para baixar o idioma do OCR (depois fica em cache offline).</li>
+          <li>No iPhone, você também pode usar o <strong>Escanear Texto</strong> nativo na aba "Colar Texto".</li>
+        </ul>
+      </div>
+
+      <!-- Mode: Paste Text -->
+      <div id="entryPaneText" class="card" hidden>
+        <h3 class="card-title">Colar texto bruto da tabela</h3>
+        <p class="card-desc">Use o "Escanear Texto" do iOS/Android ou cole o texto copiado do prontuário. O leitor identifica automaticamente cada valor pelas unidades.</p>
+
+        <div class="field">
+          <label for="rawTextInput">Texto da tabela (com unidades)</label>
+          <textarea id="rawTextInput" class="textarea" placeholder="Ex.: 22/12/2026 08:30  102.0 (MG/DL)  36.6 (GRAU CELSIUS)  75.0 (BPM)  110.0/70.0 (MMHG)  83.0 (MMHG)  98.0 (PERCENTAGEM)  16.0 (RPM)"></textarea>
+        </div>
+
+        <button type="button" class="btn btn-primary" id="btnParseText">Extrair e Conferir</button>
+        <div class="btn-row">
+          <button type="button" class="btn btn-neutral btn-sm" id="btnClearRawText">Limpar</button>
+          <button type="button" class="btn btn-secondary btn-sm" id="btnFillSampleText">Colar exemplo</button>
+        </div>
+      </div>
+
+      <!-- Mode: Manual -->
+      <div id="entryPaneManual" class="card" hidden>
+        <h3 class="card-title">Inserção manual rápida</h3>
+        <p class="card-desc">Preencha apenas os sinais disponíveis neste horário. Duplicatas exatas são ignoradas e campos vazios podem ser completados depois.</p>
+
+        <form id="manualForm" novalidate>
+          <div class="datetime-row field">
+            <div>
+              <label for="manualDate">Data</label>
+              <input type="date" id="manualDate" class="input tabular" required>
+            </div>
+            <div>
+              <label for="manualTime">Hora</label>
+              <input type="time" id="manualTime" class="input tabular" required>
+            </div>
+            <button type="button" class="btn btn-secondary btn-sm btn-now" id="btnManualNow" style="min-height:44px;width:auto;">Agora</button>
+          </div>
+
+          <div class="vitals-grid">
+            <div class="field">
+              <label for="manualGlicemia">Glicemia (mg/dL)</label>
+              <input type="text" inputmode="decimal" id="manualGlicemia" class="input tabular" placeholder="Ex.: 102">
+            </div>
+            <div class="field">
+              <label for="manualTemp">Temp. (°C)</label>
+              <input type="text" inputmode="decimal" id="manualTemp" class="input tabular" placeholder="Ex.: 36,8">
+            </div>
+            <div class="field">
+              <label for="manualFc">FC (bpm)</label>
+              <input type="text" inputmode="decimal" id="manualFc" class="input tabular" placeholder="Ex.: 78">
+            </div>
+            <div class="field">
+              <label for="manualSpo2">SpO₂ (%)</label>
+              <input type="text" inputmode="decimal" id="manualSpo2" class="input tabular" placeholder="Ex.: 97">
+            </div>
+            <div class="field">
+              <label for="manualPas">PAS (mmHg)</label>
+              <input type="text" inputmode="decimal" id="manualPas" class="input tabular" placeholder="Ex.: 120">
+            </div>
+            <div class="field">
+              <label for="manualPad">PAD (mmHg)</label>
+              <input type="text" inputmode="decimal" id="manualPad" class="input tabular" placeholder="Ex.: 80">
+            </div>
+            <div class="field">
+              <label for="manualFr">FR (rpm)</label>
+              <input type="text" inputmode="decimal" id="manualFr" class="input tabular" placeholder="Ex.: 16">
+            </div>
+          </div>
+
+          <button type="submit" class="btn btn-primary" id="btnSaveManual">Salvar no leito</button>
+        </form>
+      </div>
+
+      <!-- Optional fictional demo loader when current bed is empty -->
+      <div class="card" id="demoHelperCard">
+        <h3 class="card-title">Quer testar gráficos e evolução agora?</h3>
+        <p class="card-desc">Carregue 3 dias de sinais vitais fictícios (incluindo pico febril, taquipneia e HGT alterado) neste leito para testar.</p>
+        <button type="button" class="btn btn-secondary btn-sm" id="btnLoadDemoData">Carregar exemplo fictício</button>
+      </div>
+    </section>
+
+    <!-- TAB 2: GRÁFICOS -->
+    <section id="viewGraficos" class="tab-view" hidden>
+      <div class="charts-toolbar">
+        <div class="segmented" role="group" aria-label="Filtro de período">
+          <button type="button" data-chart-period="3d">3 dias</button>
+          <button type="button" data-chart-period="7d">7 dias</button>
+          <button type="button" data-chart-period="all" class="active">Tudo</button>
+        </div>
+        <div class="charts-toolbar-bottom">
+          <span class="period-badge tabular" id="chartPeriodBadge">Sem registros</span>
+          <button type="button" class="btn btn-primary export-btn" id="btnExportPng">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+            Exportar PNG
+          </button>
+        </div>
+      </div>
+
+      <div class="card empty-state" id="chartsEmptyState" hidden>
+        <div class="empty-state-icon">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><polyline points="7 14 11 10 15 13 20 7"/></svg>
+        </div>
+        <h3>Ainda sem gráficos neste leito</h3>
+        <p>Adicione aferições na aba Registrar (print, texto ou manual) para visualizar as curvas cronológicas.</p>
+        <button type="button" class="btn btn-primary btn-sm" id="btnGoToRegistrarFromCharts" style="width:auto;">Registrar sinais vitais</button>
+      </div>
+
+      <div id="chartsStack">
+        <article class="chart-card">
+          <div class="chart-header">
+            <div>
+              <h3 class="chart-title">Temperatura (°C)</h3>
+              <p class="chart-sub">Linha vermelha pontilhada em 37,8 °C (febre)</p>
+            </div>
+            <span class="chart-stat tabular" id="statTemp">—</span>
+          </div>
+          <div class="chart-canvas-wrap"><canvas id="chartTemp"></canvas></div>
+          <div class="chart-empty-note" hidden>Sem aferições de temperatura neste período.</div>
+        </article>
+
+        <article class="chart-card">
+          <div class="chart-header">
+            <div>
+              <h3 class="chart-title">Pressão Arterial (mmHg)</h3>
+              <p class="chart-sub">PAS (azul) e PAD (índigo) com faixa entre curvas</p>
+            </div>
+            <span class="chart-stat tabular" id="statPa">—</span>
+          </div>
+          <div class="chart-canvas-wrap"><canvas id="chartPa"></canvas></div>
+          <div class="chart-empty-note" hidden>Sem aferições de pressão arterial neste período.</div>
+        </article>
+
+        <article class="chart-card">
+          <div class="chart-header">
+            <div>
+              <h3 class="chart-title">Frequência Cardíaca (bpm)</h3>
+              <p class="chart-sub">Destaque em vermelho para FC &lt; 60 ou &gt; 100 bpm</p>
+            </div>
+            <span class="chart-stat tabular" id="statFc">—</span>
+          </div>
+          <div class="chart-canvas-wrap"><canvas id="chartFc"></canvas></div>
+          <div class="chart-empty-note" hidden>Sem aferições de FC neste período.</div>
+        </article>
+
+        <article class="chart-card">
+          <div class="chart-header">
+            <div>
+              <h3 class="chart-title">SpO₂ (%)</h3>
+              <p class="chart-sub">Destaque em âmbar (&lt; 95%) e vermelho (&lt; 92%)</p>
+            </div>
+            <span class="chart-stat tabular" id="statSpo2">—</span>
+          </div>
+          <div class="chart-canvas-wrap"><canvas id="chartSpo2"></canvas></div>
+          <div class="chart-empty-note" hidden>Sem aferições de SpO₂ neste período.</div>
+        </article>
+
+        <article class="chart-card">
+          <div class="chart-header">
+            <div>
+              <h3 class="chart-title">Glicemia Capilar (mg/dL)</h3>
+              <p class="chart-sub">Destaque visual para &lt; 70 (vermelho) e &gt; 140 (âmbar)</p>
+            </div>
+            <span class="chart-stat tabular" id="statGlicemia">—</span>
+          </div>
+          <div class="chart-canvas-wrap"><canvas id="chartGlicemia"></canvas></div>
+          <div class="chart-empty-note" hidden>Sem aferições de glicemia neste período.</div>
+        </article>
+      </div>
+    </section>
+
+    <!-- TAB 3: EVOLUÇÃO -->
+    <section id="viewEvolucao" class="tab-view" hidden>
+      <div class="card card-flush">
+        <div class="list-row">
+          <div class="list-row-text">
+            <span class="list-row-title">Concordância respiratória</span>
+            <span class="list-row-sub">Usada em eupneica(o) e taquipneica(o)</span>
+          </div>
+          <div class="segmented compact" style="min-width:176px;">
+            <button type="button" id="btnGeneroF" data-genero="F" class="active">EUPNEICA</button>
+            <button type="button" id="btnGeneroM" data-genero="M">EUPNEICO</button>
+          </div>
+        </div>
+        <div class="list-row">
+          <div class="list-row-text">
+            <span class="list-row-title">Incluir Glicemia no resumo</span>
+            <span class="list-row-sub">Marca com * valores &lt; 70 ou &gt; 140 mg/dL</span>
+          </div>
+          <label class="ios-switch" aria-label="Incluir Glicemia no resumo">
+            <input type="checkbox" id="toggleIncluirHgt">
+            <span class="ios-switch-track"></span>
+          </label>
+        </div>
+        <div class="list-row">
+          <div class="list-row-text">
+            <span class="list-row-title">Sem FR registrada = eupneica(o)</span>
+            <span class="list-row-sub">Se desligado, exibe "FR -" quando ausente</span>
+          </div>
+          <label class="ios-switch" aria-label="Considerar sem FR como eupneica ou eupneico">
+            <input type="checkbox" id="toggleFrAusente" checked>
+            <span class="ios-switch-track"></span>
+          </label>
+        </div>
+      </div>
+
+      <div class="card empty-state" id="evolutionEmptyState" hidden>
+        <div class="empty-state-icon">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="14" y2="17"/></svg>
+        </div>
+        <h3>Nenhum resumo disponível</h3>
+        <p>Adicione sinais vitais ao leito para gerar automaticamente o texto diário de evolução.</p>
+      </div>
+
+      <div id="evolutionContent">
+        <div class="card">
+          <h3 class="card-title">Texto pronto para evolução</h3>
+          <p class="card-desc">Ordem cronológica crescente (intervalos sempre <strong>MÁX-MÍN</strong>).</p>
+
+          <div class="day-pills" id="evolutionDayPills" role="group" aria-label="Selecionar dia"></div>
+
+          <div class="evolution-preview" id="evolutionPreviewText"></div>
+
+          <div class="btn-row" style="margin-top:12px;">
+            <button type="button" class="btn btn-primary" id="btnCopySummary">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+              <span id="btnCopySummaryLabel">Copiar resumo</span>
+            </button>
+          </div>
+          <div class="btn-row" id="copyAllRow" hidden>
+            <button type="button" class="btn btn-secondary btn-sm" id="btnCopyAllDays">Copiar todos os dias</button>
+          </div>
+        </div>
+
+        <p class="section-label">Cópia rápida por dia</p>
+        <div class="card card-flush" id="evolutionDailyList"></div>
+      </div>
+    </section>
+
+    <!-- TAB 4: REGISTROS -->
+    <section id="viewRegistros" class="tab-view" hidden>
+      <div class="card empty-state" id="recordsEmptyState" hidden>
+        <div class="empty-state-icon">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
+        </div>
+        <h3>Nenhum registro neste leito</h3>
+        <p>Os horários cadastrados aparecerão aqui agrupados por data para edição ou exclusão rápida.</p>
+      </div>
+      <div id="recordsContainer"></div>
+    </section>
+  </main>
+
+  <!-- Bottom Tab Bar -->
+  <nav class="tab-bar" aria-label="Navegação principal">
+    <div class="tab-bar-inner">
+      <button type="button" class="tab-btn active" data-tab="registrar" aria-current="page">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="9"/><line x1="12" y1="8" x2="12" y2="16"/><line x1="8" y1="12" x2="16" y2="12"/>
+        </svg>
+        <span>Registrar</span>
+      </button>
+      <button type="button" class="tab-btn" data-tab="graficos">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M3 3v18h18"/><path d="M7 15l4-4 4 3 5-6"/>
+        </svg>
+        <span>Gráficos</span>
+      </button>
+      <button type="button" class="tab-btn" data-tab="evolucao">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/>
+        </svg>
+        <span>Evolução</span>
+      </button>
+      <button type="button" class="tab-btn" data-tab="registros">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/>
+        </svg>
+        <span>Registros</span>
+        <span class="tab-badge tabular" id="recordsTabBadge" hidden>0</span>
+      </button>
+    </div>
+  </nav>
+
+  <!-- MODAL: Tela de Conferência (OCR / Texto) -->
+  <div class="modal-backdrop" id="modalReview" hidden>
+    <div class="modal-sheet wide" role="dialog" aria-modal="true" aria-labelledby="modalReviewTitle">
+      <div class="modal-grabber"></div>
+      <div class="modal-header">
+        <h2 class="modal-title" id="modalReviewTitle">Conferência de Leitura</h2>
+        <button type="button" class="modal-close-btn" data-close-modal="modalReview">Cancelar</button>
+      </div>
+      <div class="modal-body">
+        <p class="card-desc" style="margin-bottom:8px;" id="reviewSubtitle">Toque em qualquer célula para corrigir antes de salvar. Campos destacados em âmbar estão fora da faixa esperada.</p>
+        <div class="review-summary-bar" id="reviewSummaryBar"></div>
+
+        <div class="review-table-wrap">
+          <table class="review-table">
+            <thead>
+              <tr>
+                <th>Status</th>
+                <th>Data / Hora</th>
+                <th>Glic.</th>
+                <th>Temp</th>
+                <th>FC</th>
+                <th>PAS</th>
+                <th>PAD</th>
+                <th>SpO₂</th>
+                <th>FR</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody id="reviewTableBody"></tbody>
+          </table>
+        </div>
+
+        <div class="btn-row">
+          <button type="button" class="btn btn-secondary btn-sm" id="btnAddReviewRow">+ Adicionar linha</button>
+        </div>
+
+        <details class="collapsible" id="reviewImageDetails" hidden>
+          <summary>Ver imagem pré-processada (usada no OCR)</summary>
+          <div class="collapsible-body">
+            <img id="reviewOcrPreviewImg" class="ocr-preview-img" alt="Imagem pré-processada para OCR">
+            <p class="card-desc" id="reviewOcrMeta" style="margin:6px 0 0;font-size:12px;"></p>
+          </div>
+        </details>
+
+        <details class="collapsible" id="reviewRawDetails" hidden>
+          <summary>Ver texto reconstruído das linhas</summary>
+          <div class="collapsible-body">
+            <textarea id="reviewRawText" class="textarea mono" readonly></textarea>
+          </div>
+        </details>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-primary" id="btnConfirmReviewSave">Confirmar e Salvar</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: Novo / Editar Leito -->
+  <div class="modal-backdrop" id="modalBedForm" hidden>
+    <div class="modal-sheet" role="dialog" aria-modal="true" aria-labelledby="modalBedFormTitle">
+      <div class="modal-grabber"></div>
+      <div class="modal-header">
+        <h2 class="modal-title" id="modalBedFormTitle">Novo Leito</h2>
+        <button type="button" class="modal-close-btn" data-close-modal="modalBedForm">Cancelar</button>
+      </div>
+      <form id="bedForm" novalidate>
+        <div class="modal-body">
+          <div class="privacy-note">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+            <span><strong>Sem dados nominais:</strong> nunca informe nome completo. Use apenas identificação do leito e, se desejar, uma tag curta.</span>
+          </div>
+          <div class="field">
+            <label for="bedLeitoInput">Identificação do leito *</label>
+            <input type="text" id="bedLeitoInput" class="input" maxlength="24" placeholder="Ex.: Leito 02" required>
+          </div>
+          <div class="field">
+            <label for="bedTagInput">Tag opcional curta (iniciais ou enfermaria)</label>
+            <input type="text" id="bedTagInput" class="input" maxlength="16" placeholder="Ex.: Enf. 3 ou A.S.">
+          </div>
+          <div class="field">
+            <label>Concordância padrão no texto de evolução</label>
+            <div class="segmented">
+              <button type="button" id="bedFormGeneroF" data-bed-genero="F" class="active">EUPNEICA</button>
+              <button type="button" id="bedFormGeneroM" data-bed-genero="M">EUPNEICO</button>
+            </div>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="submit" class="btn btn-primary" id="btnSaveBedForm">Salvar leito</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL: Gerenciar Leitos -->
+  <div class="modal-backdrop" id="modalManageBeds" hidden>
+    <div class="modal-sheet" role="dialog" aria-modal="true" aria-labelledby="modalManageBedsTitle">
+      <div class="modal-grabber"></div>
+      <div class="modal-header">
+        <h2 class="modal-title" id="modalManageBedsTitle">Gerenciar Leitos</h2>
+        <button type="button" class="modal-close-btn" data-close-modal="modalManageBeds">Fechar</button>
+      </div>
+      <div class="modal-body">
+        <button type="button" class="btn btn-primary btn-sm" id="btnManagerNewBed" style="margin-bottom:12px;">+ Criar novo leito</button>
+        <p class="section-label">Leitos ativos</p>
+        <div class="card card-flush" id="activeBedsManagerList"></div>
+
+        <details class="collapsible" id="archivedBedsDetails">
+          <summary id="archivedBedsSummary">Arquivados (0)</summary>
+          <div class="collapsible-body" style="padding:0;" id="archivedBedsManagerList"></div>
+        </details>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: Backup / Restaurar JSON -->
+  <div class="modal-backdrop" id="modalBackup" hidden>
+    <div class="modal-sheet" role="dialog" aria-modal="true" aria-labelledby="modalBackupTitle">
+      <div class="modal-grabber"></div>
+      <div class="modal-header">
+        <h2 class="modal-title" id="modalBackupTitle">Backup / Restaurar</h2>
+        <button type="button" class="modal-close-btn" data-close-modal="modalBackup">Fechar</button>
+      </div>
+      <div class="modal-body">
+        <div class="warning-note">
+          <span><strong>Aviso (Safari / iPhone):</strong> o Safari pode limpar dados locais após dias sem uso. Copie o JSON abaixo e salve em Notas, Arquivos ou WhatsApp consigo mesmo regularmente.</span>
+        </div>
+
+        <div class="card">
+          <h3 class="card-title">Exportar dados (JSON)</h3>
+          <p class="card-desc">Inclui todos os leitos ativos, arquivados e sinais vitais.</p>
+          <textarea id="backupExportTextarea" class="textarea mono" readonly></textarea>
+          <div class="btn-row">
+            <button type="button" class="btn btn-primary btn-sm" id="btnCopyBackupJson">Copiar JSON</button>
+            <button type="button" class="btn btn-secondary btn-sm" id="btnDownloadBackupJson">Baixar .json</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3 class="card-title">Restaurar de um backup</h3>
+          <p class="card-desc">Cole o JSON salvo anteriormente para mesclar ou substituir os dados atuais.</p>
+          <textarea id="backupImportTextarea" class="textarea mono" placeholder='Cole aqui o JSON ({"app": "sinais-vitais-enfermaria", ...})'></textarea>
+          <button type="button" class="btn btn-neutral btn-sm" id="btnValidateBackup" style="margin-top:8px;">Validar JSON</button>
+          <div id="backupImportStatus" class="privacy-note" style="margin-top:10px;" hidden></div>
+          <div id="backupImportError" class="error-note" style="margin-top:10px;" hidden></div>
+          <div class="btn-row" id="backupRestoreActions" hidden>
+            <button type="button" class="btn btn-primary btn-sm" id="btnRestoreMerge">Mesclar</button>
+            <button type="button" class="btn btn-danger btn-sm" id="btnRestoreReplace">Substituir tudo</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: Editar Registro -->
+  <div class="modal-backdrop" id="modalEditReading" hidden>
+    <div class="modal-sheet" role="dialog" aria-modal="true" aria-labelledby="modalEditReadingTitle">
+      <div class="modal-grabber"></div>
+      <div class="modal-header">
+        <h2 class="modal-title" id="modalEditReadingTitle">Editar Registro</h2>
+        <button type="button" class="modal-close-btn" data-close-modal="modalEditReading">Cancelar</button>
+      </div>
+      <form id="editReadingForm" novalidate>
+        <div class="modal-body">
+          <div class="datetime-row field" style="grid-template-columns:1.2fr 1fr;">
+            <div>
+              <label for="editDate">Data</label>
+              <input type="date" id="editDate" class="input tabular" required>
+            </div>
+            <div>
+              <label for="editTime">Hora</label>
+              <input type="time" id="editTime" class="input tabular" required>
+            </div>
+          </div>
+          <div class="vitals-grid">
+            <div class="field">
+              <label for="editGlicemia">Glicemia (mg/dL)</label>
+              <input type="text" inputmode="decimal" id="editGlicemia" class="input tabular">
+            </div>
+            <div class="field">
+              <label for="editTemp">Temp. (°C)</label>
+              <input type="text" inputmode="decimal" id="editTemp" class="input tabular">
+            </div>
+            <div class="field">
+              <label for="editFc">FC (bpm)</label>
+              <input type="text" inputmode="decimal" id="editFc" class="input tabular">
+            </div>
+            <div class="field">
+              <label for="editSpo2">SpO₂ (%)</label>
+              <input type="text" inputmode="decimal" id="editSpo2" class="input tabular">
+            </div>
+            <div class="field">
+              <label for="editPas">PAS (mmHg)</label>
+              <input type="text" inputmode="decimal" id="editPas" class="input tabular">
+            </div>
+            <div class="field">
+              <label for="editPad">PAD (mmHg)</label>
+              <input type="text" inputmode="decimal" id="editPad" class="input tabular">
+            </div>
+            <div class="field">
+              <label for="editFr">FR (rpm)</label>
+              <input type="text" inputmode="decimal" id="editFr" class="input tabular">
+            </div>
+          </div>
+          <div id="editReadingError" class="error-note" hidden></div>
+        </div>
+        <div class="modal-footer">
+          <button type="submit" class="btn btn-primary">Salvar alterações</button>
+          <div class="btn-row">
+            <button type="button" class="btn btn-danger btn-sm" id="btnDeleteReading">Excluir registro</button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL: Prévia PNG -->
+  <div class="modal-backdrop" id="modalPngPreview" hidden>
+    <div class="modal-sheet wide" role="dialog" aria-modal="true" aria-labelledby="modalPngTitle">
+      <div class="modal-grabber"></div>
+      <div class="modal-header">
+        <h2 class="modal-title" id="modalPngTitle">Exportar Gráficos (PNG)</h2>
+        <button type="button" class="modal-close-btn" data-close-modal="modalPngPreview">Fechar</button>
+      </div>
+      <div class="modal-body">
+        <p class="card-desc">Imagem única pronta para salvar na galeria ou compartilhar. Nenhum nome completo é incluído.</p>
+        <img id="pngPreviewImg" class="png-preview-img" alt="Prévia da imagem exportada dos gráficos">
+      </div>
+      <div class="modal-footer">
+        <div class="btn-row" style="margin-top:0;">
+          <button type="button" class="btn btn-primary" id="btnDownloadPngFile">Baixar PNG</button>
+          <button type="button" class="btn btn-secondary" id="btnSharePngFile" hidden>Compartilhar / Salvar</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <!-- Local vendored libraries (offline-first) -->
+  <script src="./vendor/chart.umd.min.js"></script>
+  <script src="./vendor/tesseract.min.js"></script>
+
+  <!-- App modules -->
+  <script src="./js/parser.js"></script>
+  <script src="./js/storage.js"></script>
+  <script src="./js/ocr.js"></script>
+  <script src="./js/charts.js"></script>
+  <script src="./js/summary.js"></script>
+  <script src="./js/app.js"></script>
+</body>
+</html>
