@@ -1,6 +1,6 @@
 'use strict';
 
-var SHELL_CACHE = 'sinais-vitais-shell-v2';
+var SHELL_CACHE = 'sinais-vitais-shell-v3';
 var OCR_CACHE = 'sinais-vitais-ocr-v1';
 
 var SHELL_ASSETS = [
@@ -60,6 +60,11 @@ function isOcrCdnRequest(url) {
   );
 }
 
+function isCacheFirstLocalAsset(url) {
+  var p = url.pathname.toLowerCase();
+  return p.indexOf('/vendor/') !== -1 || p.indexOf('/icons/') !== -1;
+}
+
 self.addEventListener('fetch', function (event) {
   var req = event.request;
   if (req.method !== 'GET') return;
@@ -89,25 +94,36 @@ self.addEventListener('fetch', function (event) {
     return;
   }
 
-  // Same-origin app shell: cache-first with network fallback + background update
   if (url.origin === self.location.origin) {
+    // Vendored libs & icons: cache-first
+    if (isCacheFirstLocalAsset(url)) {
+      event.respondWith(
+        caches.open(SHELL_CACHE).then(function (cache) {
+          return cache.match(req).then(function (cached) {
+            if (cached) return cached;
+            return fetch(req).then(function (response) {
+              if (response && response.ok) {
+                cache.put(req, response.clone());
+              }
+              return response;
+            });
+          });
+        })
+      );
+      return;
+    }
+
+    // HTML / CSS / JS / manifest: network-first with cache fallback so fixes appear immediately online
     event.respondWith(
       caches.open(SHELL_CACHE).then(function (cache) {
-        return cache.match(req).then(function (cached) {
-          var networkFetch = fetch(req).then(function (response) {
-            if (response && response.ok) {
-              cache.put(req, response.clone());
-            }
-            return response;
-          }).catch(function () {
-            return cached;
-          });
-
-          if (cached) {
-            return cached;
+        return fetch(req).then(function (response) {
+          if (response && response.ok) {
+            cache.put(req, response.clone());
           }
-          return networkFetch.then(function (res) {
-            if (res) return res;
+          return response;
+        }).catch(function () {
+          return cache.match(req).then(function (cached) {
+            if (cached) return cached;
             if (req.mode === 'navigate') {
               return cache.match('./index.html');
             }

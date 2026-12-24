@@ -95,7 +95,7 @@
       <!-- Mode: OCR -->
       <div id="entryPaneOcr" class="card">
         <h3 class="card-title">Ler print ou foto da tabela</h3>
-        <p class="card-desc">A imagem é tratada localmente (cinza, contraste, redução de <em>moiré</em> e 2× para baixa resolução) antes do OCR com Tesseract.js.</p>
+        <p class="card-desc">Recorte apenas a tabela antes de ler. O pré-processamento local nivela iluminação, corrige inclinação e faz até 2 passadas no Tesseract.js.</p>
 
         <div class="ocr-lang-row">
           <span class="ocr-lang-label">Idioma do OCR</span>
@@ -105,7 +105,19 @@
           </div>
         </div>
 
-        <div class="ocr-drop">
+        <div class="ocr-lang-row">
+          <span class="ocr-lang-label">Tipo de imagem</span>
+          <div class="segmented compact" style="min-width:186px;">
+            <button type="button" class="active" data-ocr-mode="auto">Auto</button>
+            <button type="button" data-ocr-mode="print">Print</button>
+            <button type="button" data-ocr-mode="photo">Foto</button>
+          </div>
+        </div>
+
+        <input type="file" id="ocrFileInput" accept="image/*" hidden>
+        <input type="file" id="ocrCameraInput" accept="image/*" capture="environment" hidden>
+
+        <div class="ocr-drop" id="ocrDropBox">
           <div class="ocr-drop-icon" aria-hidden="true">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
               <rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="8.5" cy="10" r="1.5"/><path d="m21 15-5-5L5 19"/>
@@ -113,8 +125,6 @@
           </div>
           <p class="ocr-drop-title">Envie o print da tabela de sinais vitais</p>
           <p class="ocr-drop-sub">Colunas: Data/Hora · GLICE · TEMP · F.C. · PAS/PAD · PAM · SpO₂ · F.R.</p>
-          <input type="file" id="ocrFileInput" accept="image/*" hidden>
-          <input type="file" id="ocrCameraInput" accept="image/*" capture="environment" hidden>
           <div class="btn-row" style="margin-top:0;">
             <button type="button" class="btn btn-primary" id="btnChooseOcrImage">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
@@ -127,6 +137,23 @@
               Tirar foto da tela
             </button>
           </div>
+        </div>
+
+        <div id="ocrCropStage" class="ocr-crop-stage" hidden>
+          <p class="ocr-crop-hint">Arraste os cantos azuis para recortar apenas as linhas e colunas da tabela.</p>
+          <div class="ocr-crop-canvas-wrap">
+            <canvas id="ocrCropCanvas"></canvas>
+          </div>
+          <div class="crop-tools-row">
+            <button type="button" class="chip-btn" id="btnCropRotateLeft">↺ Girar</button>
+            <button type="button" class="chip-btn" id="btnCropRotateRight">↻ Girar</button>
+            <button type="button" class="chip-btn" id="btnCropReset">Tela inteira</button>
+            <button type="button" class="chip-btn danger" id="btnCropChangeImage">Trocar</button>
+          </div>
+          <button type="button" class="btn btn-primary" id="btnRunCroppedOcr">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/><line x1="7" y1="12" x2="17" y2="12"/></svg>
+            Ler tabela selecionada
+          </button>
         </div>
 
         <div id="ocrProgressBox" class="ocr-progress" hidden>
@@ -145,9 +172,9 @@
         </div>
 
         <ul class="ocr-tips">
-          <li>Recorte apenas a área da tabela antes de enviar para melhorar a precisão.</li>
+          <li><strong>Recortar apenas a tabela</strong> (sem menus ou bordas do monitor) melhora drasticamente a leitura.</li>
           <li>Na 1ª utilização, é preciso internet para baixar o idioma do OCR (depois fica em cache offline).</li>
-          <li>No iPhone, você também pode usar o <strong>Escanear Texto</strong> nativo na aba "Colar Texto".</li>
+          <li>Se a foto estiver com muito reflexo, use o <strong>Escanear Texto</strong> nativo do celular na aba "Colar Texto".</li>
         </ul>
       </div>
 
@@ -475,9 +502,12 @@
         </details>
 
         <details class="collapsible" id="reviewRawDetails" hidden>
-          <summary>Ver texto reconstruído das linhas</summary>
+          <summary>Ver / editar texto reconstruído das linhas</summary>
           <div class="collapsible-body">
-            <textarea id="reviewRawText" class="textarea mono" readonly></textarea>
+            <textarea id="reviewRawText" class="textarea mono"></textarea>
+            <div class="btn-row">
+              <button type="button" class="btn btn-secondary btn-sm" id="btnReparseRawText">Editar texto e re-extrair</button>
+            </div>
           </div>
         </details>
       </div>

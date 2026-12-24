@@ -11,8 +11,20 @@
   var currentTab = 'registrar';
   var currentEntryMode = 'ocr';
   var currentOcrLang = 'por';
+  var currentOcrMode = 'auto';
   var selectedEvolutionDay = 'all';
   var toastTimer = null;
+
+  // Interactive crop/rotate state
+  var cropState = {
+    file: null,
+    img: null,
+    objectUrl: null,
+    rotation: 0,
+    crop: { x: 0, y: 0, w: 1, h: 1 },
+    drag: null,
+    viewBox: { x: 0, y: 0, w: 0, h: 0 }
+  };
 
   // Modal working state
   var reviewState = { rows: [], previewDataUrl: null, meta: null, reconstructedText: '' };
@@ -663,9 +675,12 @@
       $('reviewOcrPreviewImg').src = reviewState.previewDataUrl;
       var m = reviewState.meta || {};
       var metaParts = [];
+      if (m.modeUsed) metaParts.push('Modo: ' + (m.modeUsed === 'photo' ? 'Foto' : 'Print'));
       if (m.origWidth && m.origHeight) metaParts.push('Original: ' + m.origWidth + '×' + m.origHeight);
-      if (m.width && m.height) metaParts.push('Processada: ' + m.width + '×' + m.height + (m.upscaled ? ' (upscale 2×)' : ''));
+      if (m.width && m.height) metaParts.push('Processada: ' + m.width + '×' + m.height + (m.upscaled ? ' (upscale)' : ''));
+      if (m.deskewAngle) metaParts.push('alinhado ' + m.deskewAngle + '°');
       if (m.inverted) metaParts.push('fundo escuro invertido');
+      if (m.passes === 2) metaParts.push('2 passadas');
       if (m.confidence !== null && m.confidence !== undefined) metaParts.push('confiança média: ' + m.confidence + '%');
       $('reviewOcrMeta').textContent = metaParts.join(' · ');
     } else {
@@ -857,10 +872,243 @@
     openModal('modalEditReading');
   }
 
-  /* ================= OCR HANDLER ================= */
+  /* ================= OCR CROP & ROTATE + HANDLER ================= */
 
-  async function handleOcrFile(file) {
+  function clearCropStage() {
+    if (cropState.objectUrl) {
+      URL.revokeObjectURL(cropState.objectUrl);
+      cropState.objectUrl = null;
+    }
+    cropState.file = null;
+    cropState.img = null;
+    cropState.rotation = 0;
+    cropState.crop = { x: 0, y: 0, w: 1, h: 1 };
+    cropState.drag = null;
+    if ($('ocrCropStage')) $('ocrCropStage').hidden = true;
+    if ($('ocrDropBox')) $('ocrDropBox').hidden = false;
+  }
+
+  function renderCropCanvas() {
+    var canvas = $('ocrCropCanvas');
+    if (!canvas || !cropState.img) return;
+    var wrap = canvas.parentElement;
+    var maxW = Math.max(240, (wrap ? wrap.clientWidth : 340));
+    var maxH = 340;
+    var dpr = Math.min(2, window.devicePixelRatio || 1);
+
+    var swap = cropState.rotation === 90 || cropState.rotation === 270;
+    var imgW = swap ? cropState.img.naturalHeight : cropState.img.naturalWidth;
+    var imgH = swap ? cropState.img.naturalWidth : cropState.img.naturalHeight;
+    if (!imgW || !imgH) return;
+
+    var fitScale = Math.min(maxW / imgW, maxH / imgH);
+    var drawW = Math.max(100, Math.round(imgW * fitScale));
+    var drawH = Math.max(80, Math.round(imgH * fitScale));
+
+    canvas.width = Math.round(maxW * dpr);
+    canvas.height = Math.round(drawH * dpr);
+    canvas.style.width = maxW + 'px';
+    canvas.style.height = drawH + 'px';
+
+    var ox = Math.round((maxW - drawW) / 2);
+    var oy = 0;
+    cropState.viewBox = { x: ox, y: oy, w: drawW, h: drawH };
+
+    var ctx = canvas.getContext('2d');
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.fillStyle = '#1C1C1E';
+    ctx.fillRect(0, 0, maxW, drawH);
+
+    // Draw rotated image inside viewBox
+    ctx.save();
+    ctx.translate(ox + drawW / 2, oy + drawH / 2);
+    ctx.rotate((cropState.rotation * Math.PI) / 180);
+    var innerW = swap ? drawH : drawW;
+    var innerH = swap ? drawW : drawH;
+    ctx.drawImage(cropState.img, -innerW / 2, -innerH / 2, innerW, innerH);
+    ctx.restore();
+
+    // Crop box in canvas CSS coords
+    var cx = ox + cropState.crop.x * drawW;
+    var cy = oy + cropState.crop.y * drawH;
+    var cw = cropState.crop.w * drawW;
+    var ch = cropState.crop.h * drawH;
+
+    // Dim exterior
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.5)';
+    ctx.fillRect(ox, oy, drawW, cy - oy);
+    ctx.fillRect(ox, cy + ch, drawW, oy + drawH - (cy + ch));
+    ctx.fillRect(ox, cy, cx - ox, ch);
+    ctx.fillRect(cx + cw, cy, ox + drawW - (cx + cw), ch);
+
+    // Subtle rule-of-thirds grid inside crop
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.35)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(cx + cw / 3, cy); ctx.lineTo(cx + cw / 3, cy + ch);
+    ctx.moveTo(cx + (2 * cw) / 3, cy); ctx.lineTo(cx + (2 * cw) / 3, cy + ch);
+    ctx.moveTo(cx, cy + ch / 3); ctx.lineTo(cx + cw, cy + ch / 3);
+    ctx.moveTo(cx, cy + (2 * ch) / 3); ctx.lineTo(cx + cw, cy + (2 * ch) / 3);
+    ctx.stroke();
+
+    // Crop border
+    ctx.strokeStyle = '#0A84FF';
+    ctx.lineWidth = 2.5;
+    ctx.strokeRect(cx, cy, cw, ch);
+
+    // 4 large thumb-friendly corner handles
+    var corners = [
+      [cx, cy],
+      [cx + cw, cy],
+      [cx, cy + ch],
+      [cx + cw, cy + ch]
+    ];
+    for (var i = 0; i < corners.length; i++) {
+      ctx.beginPath();
+      ctx.arc(corners[i][0], corners[i][1], 9, 0, Math.PI * 2);
+      ctx.fillStyle = '#0A84FF';
+      ctx.fill();
+      ctx.lineWidth = 2.5;
+      ctx.strokeStyle = '#FFFFFF';
+      ctx.stroke();
+    }
+  }
+
+  function getCanvasPointer(e) {
+    var canvas = $('ocrCropCanvas');
+    var rect = canvas.getBoundingClientRect();
+    return { x: e.clientX - rect.left, y: e.clientY - rect.top };
+  }
+
+  function bindCropCanvasEvents() {
+    var canvas = $('ocrCropCanvas');
+    if (!canvas) return;
+
+    canvas.addEventListener('pointerdown', function (e) {
+      if (!cropState.img) return;
+      var pt = getCanvasPointer(e);
+      var vb = cropState.viewBox;
+      if (vb.w <= 0 || vb.h <= 0) return;
+
+      var cx = vb.x + cropState.crop.x * vb.w;
+      var cy = vb.y + cropState.crop.y * vb.h;
+      var cw = cropState.crop.w * vb.w;
+      var ch = cropState.crop.h * vb.h;
+      var hit = 26;
+
+      var handles = [
+        { name: 'tl', x: cx, y: cy },
+        { name: 'tr', x: cx + cw, y: cy },
+        { name: 'bl', x: cx, y: cy + ch },
+        { name: 'br', x: cx + cw, y: cy + ch }
+      ];
+      var chosen = null;
+      var bestDist = hit;
+      for (var i = 0; i < handles.length; i++) {
+        var d = Math.hypot(pt.x - handles[i].x, pt.y - handles[i].y);
+        if (d <= bestDist) {
+          bestDist = d;
+          chosen = handles[i].name;
+        }
+      }
+
+      if (!chosen && pt.x >= cx && pt.x <= cx + cw && pt.y >= cy && pt.y <= cy + ch) {
+        chosen = 'move';
+      }
+      if (!chosen) return;
+
+      e.preventDefault();
+      if (canvas.setPointerCapture) {
+        try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
+      }
+      cropState.drag = {
+        mode: chosen,
+        startX: pt.x,
+        startY: pt.y,
+        orig: Object.assign({}, cropState.crop)
+      };
+    });
+
+    canvas.addEventListener('pointermove', function (e) {
+      if (!cropState.drag) return;
+      e.preventDefault();
+      var pt = getCanvasPointer(e);
+      var vb = cropState.viewBox;
+      var dx = (pt.x - cropState.drag.startX) / vb.w;
+      var dy = (pt.y - cropState.drag.startY) / vb.h;
+      var o = cropState.drag.orig;
+      var minSize = 0.08;
+      var x0 = o.x, y0 = o.y, x1 = o.x + o.w, y1 = o.y + o.h;
+
+      if (cropState.drag.mode === 'move') {
+        var nx = Math.max(0, Math.min(1 - o.w, o.x + dx));
+        var ny = Math.max(0, Math.min(1 - o.h, o.y + dy));
+        cropState.crop = { x: nx, y: ny, w: o.w, h: o.h };
+      } else {
+        if (cropState.drag.mode === 'tl' || cropState.drag.mode === 'bl') {
+          x0 = Math.max(0, Math.min(x1 - minSize, o.x + dx));
+        }
+        if (cropState.drag.mode === 'tr' || cropState.drag.mode === 'br') {
+          x1 = Math.min(1, Math.max(x0 + minSize, o.x + o.w + dx));
+        }
+        if (cropState.drag.mode === 'tl' || cropState.drag.mode === 'tr') {
+          y0 = Math.max(0, Math.min(y1 - minSize, o.y + dy));
+        }
+        if (cropState.drag.mode === 'bl' || cropState.drag.mode === 'br') {
+          y1 = Math.min(1, Math.max(y0 + minSize, o.y + o.h + dy));
+        }
+        cropState.crop = { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+      }
+      renderCropCanvas();
+    });
+
+    function endDrag() {
+      cropState.drag = null;
+    }
+    canvas.addEventListener('pointerup', endDrag);
+    canvas.addEventListener('pointercancel', endDrag);
+    window.addEventListener('resize', function () {
+      if (cropState.img && !$('ocrCropStage').hidden) {
+        renderCropCanvas();
+      }
+    });
+  }
+
+  function handleOcrFile(file) {
     if (!file) return;
+    var bed = Storage.getActiveBed(state);
+    if (!bed) {
+      showToast('Crie ou selecione um leito primeiro.', 'error');
+      return;
+    }
+
+    $('ocrErrorBox').hidden = true;
+    $('ocrProgressBox').hidden = true;
+
+    if (cropState.objectUrl) {
+      URL.revokeObjectURL(cropState.objectUrl);
+    }
+    var url = URL.createObjectURL(file);
+    var img = new Image();
+    img.onload = function () {
+      cropState.file = file;
+      cropState.img = img;
+      cropState.objectUrl = url;
+      cropState.rotation = 0;
+      cropState.crop = { x: 0, y: 0, w: 1, h: 1 };
+      $('ocrDropBox').hidden = true;
+      $('ocrCropStage').hidden = false;
+      renderCropCanvas();
+    };
+    img.onerror = function () {
+      URL.revokeObjectURL(url);
+      showToast('Não foi possível carregar a imagem.', 'error');
+    };
+    img.src = url;
+  }
+
+  async function runOcrFromCropStage() {
+    if (!cropState.file) return;
     var bed = Storage.getActiveBed(state);
     if (!bed) {
       showToast('Crie ou selecione um leito primeiro.', 'error');
@@ -872,16 +1120,21 @@
     var pctEl = $('ocrProgressPct');
     var fillEl = $('ocrProgressFill');
     var errorBox = $('ocrErrorBox');
+    var runBtn = $('btnRunCroppedOcr');
 
     errorBox.hidden = true;
     progressBox.hidden = false;
+    runBtn.disabled = true;
     statusEl.textContent = 'Preparando imagem...';
     pctEl.textContent = '5%';
     fillEl.style.width = '5%';
 
     try {
-      var res = await OCR.runOcrOnImage(file, {
+      var res = await OCR.runOcrOnImage(cropState.file, {
         lang: currentOcrLang,
+        mode: currentOcrMode,
+        crop: cropState.crop,
+        rotation: cropState.rotation,
         onProgress: function (p) {
           var pct = Math.round((p.progress || 0) * 100);
           statusEl.textContent = p.status || 'Processando...';
@@ -900,6 +1153,8 @@
       progressBox.hidden = true;
       $('ocrErrorText').textContent = err && err.message ? err.message : 'Falha ao ler imagem.';
       errorBox.hidden = false;
+    } finally {
+      runBtn.disabled = false;
     }
   }
 
@@ -951,6 +1206,61 @@
           b.classList.toggle('active', b.getAttribute('data-ocr-lang') === currentOcrLang);
         });
       });
+    });
+
+    // OCR preprocessing mode toggle (Auto / Print / Foto)
+    document.querySelectorAll('[data-ocr-mode]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        currentOcrMode = this.getAttribute('data-ocr-mode');
+        document.querySelectorAll('[data-ocr-mode]').forEach(function (b) {
+          b.classList.toggle('active', b.getAttribute('data-ocr-mode') === currentOcrMode);
+        });
+      });
+    });
+
+    // Crop/rotate stage events
+    bindCropCanvasEvents();
+    $('btnCropRotateLeft').addEventListener('click', function () {
+      cropState.rotation = (cropState.rotation + 270) % 360;
+      cropState.crop = { x: 0, y: 0, w: 1, h: 1 };
+      renderCropCanvas();
+    });
+    $('btnCropRotateRight').addEventListener('click', function () {
+      cropState.rotation = (cropState.rotation + 90) % 360;
+      cropState.crop = { x: 0, y: 0, w: 1, h: 1 };
+      renderCropCanvas();
+    });
+    $('btnCropReset').addEventListener('click', function () {
+      cropState.crop = { x: 0, y: 0, w: 1, h: 1 };
+      renderCropCanvas();
+    });
+    $('btnCropChangeImage').addEventListener('click', clearCropStage);
+    $('btnRunCroppedOcr').addEventListener('click', runOcrFromCropStage);
+
+    // Re-parse edited raw text inside review modal
+    $('btnReparseRawText').addEventListener('click', function () {
+      var raw = $('reviewRawText').value;
+      var reparsed = Parser.parseVitalsText(raw);
+      reviewState.reconstructedText = raw;
+      reviewState.rows = reparsed.map(function (r) {
+        return {
+          datetime: r.datetime || '',
+          glicemia: r.glicemia !== null && r.glicemia !== undefined ? Parser.formatIntOrNum(r.glicemia) : '',
+          temp: r.temp !== null && r.temp !== undefined ? Parser.formatTempInput(r.temp) : '',
+          fc: r.fc !== null && r.fc !== undefined ? Parser.formatIntOrNum(r.fc) : '',
+          pas: r.pas !== null && r.pas !== undefined ? Parser.formatIntOrNum(r.pas) : '',
+          pad: r.pad !== null && r.pad !== undefined ? Parser.formatIntOrNum(r.pad) : '',
+          spo2: r.spo2 !== null && r.spo2 !== undefined ? Parser.formatIntOrNum(r.spo2) : '',
+          fr: r.fr !== null && r.fr !== undefined ? Parser.formatIntOrNum(r.fr) : ''
+        };
+      });
+      renderReviewTable();
+      showToast(
+        reparsed.length > 0
+          ? reparsed.length + ' linha(s) re-extraída(s)!'
+          : 'Nenhuma linha válida encontrada no texto editado.',
+        reparsed.length > 0 ? 'success' : 'error'
+      );
     });
 
     // OCR upload triggers
