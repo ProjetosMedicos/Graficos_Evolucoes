@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Sinais Vitais">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0A84FF"/>
+      <stop offset="55%" stop-color="#007AFF"/>
+      <stop offset="100%" stop-color="#0055C4"/>
+    </linearGradient>
+    <linearGradient id="sheen" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.22"/>
+      <stop offset="50%" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#bg)"/>
+  <rect width="512" height="256" rx="112" fill="url(#sheen)"/>
+  <circle cx="256" cy="256" r="168" fill="none" stroke="#FFFFFF" stroke-opacity="0.18" stroke-width="10"/>
+  <path d="M96 266 H166 L198 202 L236 336 L278 156 L316 292 L344 248 L364 266 H416"
+        fill="none" stroke="#FFFFFF" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="278" cy="156" r="14" fill="#FFFFFF"/>
+  <circle cx="236" cy="336" r="11" fill="#A8D8FF"/>
+  <circle cx="404" cy="126" r="18" fill="#34C759" stroke="#FFFFFF" stroke-width="7"/>
+</svg>

@@ -1,0 +1,120 @@
+'use strict';
+
+var SHELL_CACHE = 'sinais-vitais-shell-v2';
+var OCR_CACHE = 'sinais-vitais-ocr-v1';
+
+var SHELL_ASSETS = [
+  './',
+  './index.html',
+  './styles.css',
+  './manifest.webmanifest',
+  './vendor/chart.umd.min.js',
+  './vendor/tesseract.min.js',
+  './js/storage.js',
+  './js/parser.js',
+  './js/ocr.js',
+  './js/charts.js',
+  './js/summary.js',
+  './js/app.js',
+  './icons/icon.svg',
+  './icons/apple-touch-icon-180.png',
+  './icons/icon-192.png',
+  './icons/icon-512.png'
+];
+
+self.addEventListener('install', function (event) {
+  event.waitUntil(
+    caches.open(SHELL_CACHE).then(function (cache) {
+      return cache.addAll(SHELL_ASSETS);
+    }).then(function () {
+      return self.skipWaiting();
+    })
+  );
+});
+
+self.addEventListener('activate', function (event) {
+  var validCaches = [SHELL_CACHE, OCR_CACHE];
+  event.waitUntil(
+    caches.keys().then(function (keys) {
+      return Promise.all(
+        keys.map(function (key) {
+          if (validCaches.indexOf(key) === -1) {
+            return caches.delete(key);
+          }
+          return Promise.resolve();
+        })
+      );
+    }).then(function () {
+      return self.clients.claim();
+    })
+  );
+});
+
+function isOcrCdnRequest(url) {
+  if (url.hostname !== 'cdn.jsdelivr.net') return false;
+  var path = url.pathname.toLowerCase();
+  return (
+    path.indexOf('tesseract') !== -1 ||
+    path.indexOf('.traineddata') !== -1 ||
+    path.indexOf('.wasm') !== -1
+  );
+}
+
+self.addEventListener('fetch', function (event) {
+  var req = event.request;
+  if (req.method !== 'GET') return;
+
+  var url;
+  try {
+    url = new URL(req.url);
+  } catch (_) {
+    return;
+  }
+
+  // Runtime cache-first for Tesseract worker/WASM/language assets on jsDelivr
+  if (isOcrCdnRequest(url)) {
+    event.respondWith(
+      caches.open(OCR_CACHE).then(function (cache) {
+        return cache.match(req).then(function (cached) {
+          if (cached) return cached;
+          return fetch(req).then(function (response) {
+            if (response && response.ok) {
+              cache.put(req, response.clone());
+            }
+            return response;
+          });
+        });
+      })
+    );
+    return;
+  }
+
+  // Same-origin app shell: cache-first with network fallback + background update
+  if (url.origin === self.location.origin) {
+    event.respondWith(
+      caches.open(SHELL_CACHE).then(function (cache) {
+        return cache.match(req).then(function (cached) {
+          var networkFetch = fetch(req).then(function (response) {
+            if (response && response.ok) {
+              cache.put(req, response.clone());
+            }
+            return response;
+          }).catch(function () {
+            return cached;
+          });
+
+          if (cached) {
+            return cached;
+          }
+          return networkFetch.then(function (res) {
+            if (res) return res;
+            if (req.mode === 'navigate') {
+              return cache.match('./index.html');
+            }
+            return new Response('Offline', { status: 503, statusText: 'Offline' });
+          });
+        });
+      })
+    );
+  }
+});
