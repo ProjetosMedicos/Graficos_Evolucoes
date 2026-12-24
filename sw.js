@@ -1,6 +1,6 @@
 'use strict';
 
-var SHELL_CACHE = 'sinais-vitais-shell-v3';
+var SHELL_CACHE = 'sinais-vitais-shell-v4';
 var OCR_CACHE = 'sinais-vitais-ocr-v1';
 
 var SHELL_ASSETS = [

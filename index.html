@@ -87,13 +87,46 @@
       </div>
 
       <div class="segmented" role="tablist" aria-label="Modo de entrada">
-        <button type="button" role="tab" id="modeBtnOcr" data-entry-mode="ocr" class="active" aria-selected="true">Print / Foto</button>
-        <button type="button" role="tab" id="modeBtnText" data-entry-mode="text" aria-selected="false">Colar Texto</button>
+        <button type="button" role="tab" id="modeBtnText" data-entry-mode="text" class="active" aria-selected="true">Colar Texto</button>
         <button type="button" role="tab" id="modeBtnManual" data-entry-mode="manual" aria-selected="false">Manual</button>
+        <button type="button" role="tab" id="modeBtnOcr" data-entry-mode="ocr" aria-selected="false">Foto (OCR)</button>
+      </div>
+
+      <!-- Mode: Paste Text (Default - Gemini / Escanear Texto) -->
+      <div id="entryPaneText" class="card">
+        <h3 class="card-title">Colar dados (Gemini ou prontuário)</h3>
+        <p class="card-desc">Aceita resposta do <strong>Gemini</strong> (linhas com <code>|</code>, tabela Markdown, lista ou JSON), "Escanear Texto" do celular ou texto bruto do prontuário.</p>
+
+        <div class="gemini-helper">
+          <div class="gemini-helper-head">
+            <span class="gemini-helper-badge">Fluxo rápido com Gemini</span>
+          </div>
+          <p class="gemini-helper-desc">Envie a foto ou print da tabela no Gemini com este prompt e cole a resposta abaixo:</p>
+          <button type="button" class="btn btn-secondary btn-sm" id="btnCopyGeminiPrompt">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+            Copiar prompt p/ Gemini
+          </button>
+          <details class="gemini-prompt-details">
+            <summary>Ver prompt</summary>
+            <pre class="gemini-prompt-pre" id="geminiPromptPreview"></pre>
+          </details>
+        </div>
+
+        <div class="field">
+          <label for="rawTextInput">Cole o texto com os sinais vitais</label>
+          <textarea id="rawTextInput" class="textarea" placeholder="Ex.:&#10;20/12/2026 06:15 | 64 | 36.7 | 74 | 112/70 | 96 | 16&#10;20/12/2026 12:30 | 148 | 38.2 | 98 | 132/84 | 94 | 22&#10;&#10;Ou lista / tabela Markdown / texto bruto do prontuário"></textarea>
+        </div>
+
+        <button type="button" class="btn btn-primary" id="btnParseText">Extrair e Conferir</button>
+        <div class="btn-row">
+          <button type="button" class="btn btn-secondary btn-sm" id="btnPasteClipboard">Colar</button>
+          <button type="button" class="btn btn-neutral btn-sm" id="btnClearRawText">Limpar</button>
+          <button type="button" class="btn btn-neutral btn-sm" id="btnFillSampleText">Exemplo</button>
+        </div>
       </div>
 
       <!-- Mode: OCR -->
-      <div id="entryPaneOcr" class="card">
+      <div id="entryPaneOcr" class="card" hidden>
         <h3 class="card-title">Ler print ou foto da tabela</h3>
         <p class="card-desc">Recorte apenas a tabela antes de ler. O pré-processamento local nivela iluminação, corrige inclinação e faz até 2 passadas no Tesseract.js.</p>
 
@@ -172,27 +205,10 @@
         </div>
 
         <ul class="ocr-tips">
-          <li><strong>Recortar apenas a tabela</strong> (sem menus ou bordas do monitor) melhora drasticamente a leitura.</li>
+          <li><strong>Dica:</strong> se preferir precisão máxima, use o fluxo <strong>Gemini → Colar Texto</strong>.</li>
+          <li><strong>Recortar apenas a tabela</strong> (sem menus ou bordas do monitor) ajuda no OCR local.</li>
           <li>Na 1ª utilização, é preciso internet para baixar o idioma do OCR (depois fica em cache offline).</li>
-          <li>Se a foto estiver com muito reflexo, use o <strong>Escanear Texto</strong> nativo do celular na aba "Colar Texto".</li>
         </ul>
-      </div>
-
-      <!-- Mode: Paste Text -->
-      <div id="entryPaneText" class="card" hidden>
-        <h3 class="card-title">Colar texto bruto da tabela</h3>
-        <p class="card-desc">Use o "Escanear Texto" do iOS/Android ou cole o texto copiado do prontuário. O leitor identifica automaticamente cada valor pelas unidades.</p>
-
-        <div class="field">
-          <label for="rawTextInput">Texto da tabela (com unidades)</label>
-          <textarea id="rawTextInput" class="textarea" placeholder="Ex.: 22/12/2026 08:30  102.0 (MG/DL)  36.6 (GRAU CELSIUS)  75.0 (BPM)  110.0/70.0 (MMHG)  83.0 (MMHG)  98.0 (PERCENTAGEM)  16.0 (RPM)"></textarea>
-        </div>
-
-        <button type="button" class="btn btn-primary" id="btnParseText">Extrair e Conferir</button>
-        <div class="btn-row">
-          <button type="button" class="btn btn-neutral btn-sm" id="btnClearRawText">Limpar</button>
-          <button type="button" class="btn btn-secondary btn-sm" id="btnFillSampleText">Colar exemplo</button>
-        </div>
       </div>
 
       <!-- Mode: Manual -->

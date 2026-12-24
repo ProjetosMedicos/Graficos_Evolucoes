@@ -4,10 +4,18 @@
   var VITAL_FIELDS = ['glicemia', 'temp', 'fc', 'pas', 'pad', 'spo2', 'fr'];
   var INT_FIELDS = ['glicemia', 'fc', 'pas', 'pad', 'spo2', 'fr'];
 
-  var DATE_TOKEN_RE = /\b(\d{1,2})\s*[\/\\|.\-]\s*(\d{1,2})\s*[\/\\|.\-]\s*(\d{2,4})\b/;
+  var BR_DATE_SRC = '(?:\\d{1,2}\\s*[\\/\\\\|.\\-]\\s*\\d{1,2}\\s*[\\/\\\\|.\\-]\\s*\\d{2,4})';
+  var ISO_DATE_SRC = '(?:20\\d{2}-(?:0?[1-9]|1[0-2])-(?:0?[1-9]|[12]\\d|3[01]))';
+  var ANY_DATE_SRC = '(?:' + ISO_DATE_SRC + '|' + BR_DATE_SRC + ')';
+
+  var DATE_TOKEN_RE = new RegExp('\\b' + ANY_DATE_SRC + '\\b');
+  var BR_DATE_ONLY_RE = new RegExp('^' + BR_DATE_SRC + '$');
+  var ISO_DATE_ONLY_RE = new RegExp('^' + ISO_DATE_SRC + '$');
   var GLUED_DATE_RE = /\b([0-3O]\d)\s*[\/\\|]\s*([01O]\d)[1Il|](\d{4})\b/;
-  var TIME_TOKEN_RE = /\b([0-2O]?\d)\s*[:;.,]\s*([0-5O]\d)(?:\s*[:;.,]\s*\d{2})?\b/;
-  var UNIT_HINT_RE = /\(?\s*(?:M[G6Q]\s*[\/\\|I1l.,]?\s*[D0O][L1I]|GRAUS?\s*C[E3]L[S5$][I1L!|N]*U?[S5$]?|C[E3]L[S5$][I1L!|N]*U?[S5$]?|°\s*C|º\s*C|[B83]P[MN]|[MN]{1,2}\s*[HN][G6089QO]|P[E3O]RC[E3]NT[A4]?[G6C]?[E3B]?[MNW]?|PORCENTAGEM|R[PF][MN]|%)\s*\)?/i;
+  var TIME_TOKEN_RE = /\b([0-2O]?\d)\s*(?:[:;.,]|H)\s*([0-5O]\d)(?:\s*[:;.,]\s*\d{2})?(?:\s*MIN)?\b/i;
+  var TIME_ONLY_RE = /^([0-2O]?\d)\s*(?:[:;.,]|H)\s*([0-5O]\d)(?:\s*[:;.,]\s*\d{2})?$/i;
+  var UNIT_HINT_RE = /\(?\s*(?:M[G6Q]\s*[\/\\|I1l.,]?\s*[D0O][L1I]|GRAUS?\s*C[E3]L[S5$][I1L!|N]*U?[S5$]?|C[E3]L[S5$][I1L!|N]*U?[S5$]?|°\s*C|º\s*C|[B83]P[MN]|[MN]{1,2}\s*[HN][G6089QO]|P[E3O]RC[E3]NT[A4]?[G6C]?[E3B]?[MNW]?|PORCENTAGEM|I?M?R[PF][MN]|%)\s*\)?/i;
+  var LABELED_KV_GUARD_RE = /\b(?:glic(?:emia|e)?|hgt|dextro|temp(?:eratura)?|tax|f\.?\s*c\.?|freq(?:u[eê]ncia)?\s*card[ií]aca|p\.?\s*a\.?\s*[sdm]?|press[ãa]o|spo2|sat(?:o2|ura[çc][ãa]o)?|f\.?\s*r\.?|freq(?:u[eê]ncia)?\s*resp(?:irat[óo]ria)?)\s*[:=]/i;
 
   function pad2(n) {
     return n < 10 ? '0' + n : String(n);
@@ -79,11 +87,18 @@
       .replace(/[lI]/g, '1');
   }
 
+  function stripMarkdownInline(str) {
+    return String(str || '')
+      .replace(/\*\*|__/g, '')
+      .replace(/`/g, '')
+      .replace(/^\s*[-*•]\s+/, '');
+  }
+
   function preCleanDateTimeTokens(text) {
     var s = String(text || '');
     // Recover 10-char glued slash error like "24/1212026" -> "24/12/2026"
     s = s.replace(/\b([0-3O]\d)\s*[\/\\|]\s*([01O]\d)[1Il|](\d{4})\b/g, '$1/$2/$3');
-    // Fix O/l/I inside date tokens
+    // Fix O/l/I inside BR date tokens (skip ISO dates)
     s = s.replace(/\b([0-3Oo]?\d)\s*[\/\\|.\-]\s*([01Oo]?\d)\s*[\/\\|.\-]\s*(2[0Oo]\d{2}|\d{2})\b/g, function (_, d, m, y) {
       return fixDigitConfusions(d) + '/' + fixDigitConfusions(m) + '/' + fixDigitConfusions(y);
     });
@@ -92,18 +107,28 @@
 
   function parseDateTime(dateStr, timeStr) {
     if (!dateStr || !timeStr) return null;
-    var ds = fixDigitConfusions(String(dateStr).trim());
+    var ds = String(dateStr).trim();
     var ts = fixDigitConfusions(String(timeStr).trim());
-    var dm = ds.match(/^(\d{1,2})\s*[\/\\|.\-]\s*(\d{1,2})\s*[\/\\|.\-]\s*(\d{2,4})$/);
-    var tm = ts.match(/^(\d{1,2})\s*[:;.,\s]\s*(\d{2})(?:\s*[:;.,]\s*(\d{2}))?$/);
-    if (!dm || !tm) return null;
 
-    var day = parseInt(dm[1], 10);
-    var month = parseInt(dm[2], 10);
-    var year = parseInt(dm[3], 10);
-    if (dm[3].length === 2) {
-      year = 2000 + year;
+    var day, month, year;
+    var isoM = ds.match(/^(20\d{2})-(\d{1,2})-(\d{1,2})$/);
+    if (isoM) {
+      year = parseInt(isoM[1], 10);
+      month = parseInt(isoM[2], 10);
+      day = parseInt(isoM[3], 10);
+    } else {
+      ds = fixDigitConfusions(ds);
+      var dm = ds.match(/^(\d{1,2})\s*[\/\\|.\-]\s*(\d{1,2})\s*[\/\\|.\-]\s*(\d{2,4})$/);
+      if (!dm) return null;
+      day = parseInt(dm[1], 10);
+      month = parseInt(dm[2], 10);
+      year = parseInt(dm[3], 10);
+      if (dm[3].length === 2) year = 2000 + year;
     }
+
+    var tm = ts.match(/^(\d{1,2})\s*(?:[:;.,\s]|h)\s*(\d{2})(?:\s*[:;.,]\s*(\d{2}))?$/i);
+    if (!tm) return null;
+
     var hour = parseInt(tm[1], 10);
     var minute = parseInt(tm[2], 10);
 
@@ -130,14 +155,23 @@
 
   function parseCanonicalDateTime(str) {
     if (!str) return null;
-    var s = preCleanDateTimeTokens(String(str).trim());
-    var m = s.match(/(\d{1,2}\s*[\/\\|.\-]\s*\d{1,2}\s*[\/\\|.\-]\s*\d{2,4})\D{0,10}(\d{1,2}\s*[:;.,]\s*\d{2}(?:\s*[:;.,]\s*\d{2})?)/);
-    if (!m) {
-      m = s.match(/(\d{1,2}\s*[\/\\|.\-]\s*\d{1,2}\s*[\/\\|.\-]\s*\d{2,4})\s+([0-2]\d)\s+([0-5]\d)\b/);
-      if (!m) return null;
-      return parseDateTime(m[1], m[2] + ':' + m[3]);
-    }
-    return parseDateTime(m[1], m[2]);
+    var s = preCleanDateTimeTokens(stripMarkdownInline(String(str).trim()));
+    // Support date + connector (space, T, às, as, -, —, ,, |) + time (HH:MM, HH:MM:SS, HHhMM, HH;MM, HH.MM)
+    var re = new RegExp(
+      '(' + ANY_DATE_SRC + ')' +
+      '(?:\\s*(?:[Tt]|[àa]s\\b|[-—,|])\\s*|\\s+)' +
+      '([0-2Oo]?\\d\\s*(?:[:;.,]|h)\\s*[0-5Oo]\\d(?:\\s*[:;.,]\\s*\\d{2})?)',
+      'i'
+    );
+    var m = s.match(re);
+    if (m) return parseDateTime(m[1], m[2]);
+
+    // Space-separated HH MM right after date
+    var reSpace = new RegExp('(' + ANY_DATE_SRC + ')\\s+([0-2]\\d)\\s+([0-5]\\d)\\b');
+    var ms = s.match(reSpace);
+    if (ms) return parseDateTime(ms[1], ms[2] + ':' + ms[3]);
+
+    return null;
   }
 
   function dateKeyFromDatetime(datetime) {
@@ -221,6 +255,346 @@
     return w;
   }
 
+  /* ================= JSON & TABULAR PARSERS (GEMINI / PLANILHAS) ================= */
+
+  function isBlankToken(val) {
+    if (val === null || val === undefined) return true;
+    var s = stripMarkdownInline(String(val)).trim();
+    if (!s) return true;
+    return /^(?:-|—|–|n\/?a|null|none|s\/?r|s\/?d|sem\s+registro|vazio|\?)$/i.test(s);
+  }
+
+  function cleanCellValue(cell) {
+    return stripMarkdownInline(String(cell === null || cell === undefined ? '' : cell))
+      .replace(/[\u00A0\t]+/g, ' ')
+      .replace(/^[●•▲▼↑↓←→◆◇■□\s]+/, '')
+      .trim();
+  }
+
+  function parseCellNumber(cell, field) {
+    if (isBlankToken(cell)) return null;
+    var s = cleanCellValue(cell).replace(/,/g, '.');
+    var m = s.match(/(\d+(?:\.\d+)?)/);
+    if (!m) return null;
+    return recoverDroppedDecimal(m[1], field);
+  }
+
+  function parseCellBp(cell) {
+    if (isBlankToken(cell)) return { pas: null, pad: null };
+    var s = cleanCellValue(cell).replace(/,/g, '.');
+    var m = s.match(/(\d+(?:\.\d+)?)\s*[\/\\|xX×]\s*(\d+(?:\.\d+)?)/);
+    if (!m) return { pas: null, pad: null };
+    return {
+      pas: recoverDroppedDecimal(m[1], 'pas'),
+      pad: recoverDroppedDecimal(m[2], 'pad')
+    };
+  }
+
+  function normalizeKeyName(key) {
+    return String(key || '')
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^a-z0-9]+/g, '_')
+      .replace(/^_|_$/g, '');
+  }
+
+  function tryParseJsonVitals(rawText) {
+    var s = String(rawText || '').trim();
+    if (!s) return null;
+    // Strip optional markdown code fences
+    var fence = s.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i);
+    if (fence) s = fence[1].trim();
+    if (s[0] !== '[' && s[0] !== '{') return null;
+
+    var parsed;
+    try {
+      parsed = JSON.parse(s);
+    } catch (_) {
+      return null;
+    }
+
+    var list = null;
+    if (Array.isArray(parsed)) {
+      list = parsed;
+    } else if (parsed && typeof parsed === 'object') {
+      var candidateKeys = ['registros', 'dados', 'leituras', 'sinais_vitais', 'sinais', 'items', 'rows', 'data'];
+      for (var c = 0; c < candidateKeys.length; c++) {
+        if (Array.isArray(parsed[candidateKeys[c]])) {
+          list = parsed[candidateKeys[c]];
+          break;
+        }
+      }
+      if (!list && (parsed.datetime || parsed.data_hora || parsed.data)) {
+        list = [parsed];
+      }
+    }
+    if (!list || list.length === 0) return null;
+
+    var results = [];
+    for (var i = 0; i < list.length; i++) {
+      var item = list[i];
+      if (!item || typeof item !== 'object') continue;
+      var normMap = {};
+      Object.keys(item).forEach(function (k) {
+        normMap[normalizeKeyName(k)] = item[k];
+      });
+
+      var dtStr = normMap.datetime || normMap.data_hora || normMap.datahora || normMap.data_e_hora || normMap.data_e_hora_da_coleta || normMap.coleta || '';
+      var dateOnly = normMap.data || normMap.date || '';
+      var timeOnly = normMap.hora || normMap.time || '';
+      var parsedDt = null;
+      if (dtStr) parsedDt = parseCanonicalDateTime(String(dtStr));
+      if (!parsedDt && dateOnly && timeOnly) parsedDt = parseDateTime(String(dateOnly), String(timeOnly));
+      if (!parsedDt) continue;
+
+      var bpObj = { pas: null, pad: null };
+      var paRaw = normMap.pa || normMap.pressao || normMap.pressao_arterial || normMap.pas_pad || normMap.p_a_s_p_a_d;
+      if (paRaw !== undefined && paRaw !== null) {
+        bpObj = parseCellBp(String(paRaw));
+      }
+      var pasRaw = normMap.pas !== undefined ? normMap.pas : (normMap.p_a_s !== undefined ? normMap.p_a_s : normMap.sistolica);
+      var padRaw = normMap.pad !== undefined ? normMap.pad : (normMap.p_a_d !== undefined ? normMap.p_a_d : normMap.diastolica);
+      var pasVal = pasRaw !== undefined ? parseCellNumber(pasRaw, 'pas') : bpObj.pas;
+      var padVal = padRaw !== undefined ? parseCellNumber(padRaw, 'pad') : bpObj.pad;
+
+      var glicRaw = normMap.glicemia !== undefined ? normMap.glicemia : (normMap.hgt !== undefined ? normMap.hgt : (normMap.glice !== undefined ? normMap.glice : (normMap.dextro !== undefined ? normMap.dextro : normMap.glucose)));
+      var tempRaw = normMap.temp !== undefined ? normMap.temp : (normMap.temperatura !== undefined ? normMap.temperatura : (normMap.tax !== undefined ? normMap.tax : normMap.temperature));
+      var fcRaw = normMap.fc !== undefined ? normMap.fc : (normMap.f_c !== undefined ? normMap.f_c : (normMap.frequencia_cardiaca !== undefined ? normMap.frequencia_cardiaca : normMap.hr));
+      var spo2Raw = normMap.spo2 !== undefined ? normMap.spo2 : (normMap.sat !== undefined ? normMap.sat : (normMap.sato2 !== undefined ? normMap.sato2 : normMap.saturacao));
+      var frRaw = normMap.fr !== undefined ? normMap.fr : (normMap.f_r !== undefined ? normMap.f_r : (normMap.frequencia_respiratoria !== undefined ? normMap.frequencia_respiratoria : normMap.rr));
+
+      // Deliberately ignore pam / p_a_m
+      var reading = {
+        datetime: parsedDt.datetime,
+        ts: parsedDt.ts,
+        glicemia: glicRaw !== undefined ? parseCellNumber(glicRaw, 'glicemia') : null,
+        temp: tempRaw !== undefined ? parseCellNumber(tempRaw, 'temp') : null,
+        fc: fcRaw !== undefined ? parseCellNumber(fcRaw, 'fc') : null,
+        pas: pasVal,
+        pad: padVal,
+        spo2: spo2Raw !== undefined ? parseCellNumber(spo2Raw, 'spo2') : null,
+        fr: frRaw !== undefined ? parseCellNumber(frRaw, 'fr') : null
+      };
+      if (hasAnyVital(reading)) results.push(reading);
+    }
+
+    if (results.length === 0) return null;
+    results.sort(function (a, b) { return a.ts - b.ts; });
+    return results;
+  }
+
+  function splitTableRow(line, delim) {
+    var trimmed = line.trim();
+    if (delim === '|') {
+      if (trimmed[0] === '|') trimmed = trimmed.slice(1);
+      if (trimmed[trimmed.length - 1] === '|') trimmed = trimmed.slice(0, -1);
+    }
+    return trimmed.split(delim).map(cleanCellValue);
+  }
+
+  function isMarkdownSeparatorRow(cells) {
+    if (!cells || !cells.length) return false;
+    return cells.every(function (c) {
+      return /^:?-{2,}:?$/.test(c.trim()) || c.trim() === '';
+    });
+  }
+
+  function detectHeaderRole(cell) {
+    var s = String(cell || '')
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (!s) return null;
+    if (/data.*hora|coleta|datetime|timestamp/.test(s)) return 'datetime';
+    if (/^data$|^dia$|^date$/.test(s)) return 'date';
+    if (/^hora$|^hor[aá]rio$|^time$/.test(s)) return 'time';
+    if (/p\.?\s*a\.?\s*m\.?|pressao.*media|\bmam\b|\bmap\b/.test(s)) return 'pam'; // ignored!
+    if (/p\.?\s*a\.?\s*s\.?\s*\/\s*p\.?\s*a\.?\s*d\.?|^pas\s*\/\s*pad$|^pa\b|pressao/.test(s)) return 'pa';
+    if (/p\.?\s*a\.?\s*s\.?|sistol/.test(s)) return 'pas';
+    if (/p\.?\s*a\.?\s*d\.?|diastol/.test(s)) return 'pad';
+    if (/glic|hgt|dextro|capilar/.test(s)) return 'glicemia';
+    if (/temp|tax/.test(s)) return 'temp';
+    if (/^f\.?\s*c\.?$|cardiaca|\bbpm\b|pulso/.test(s)) return 'fc';
+    if (/spo2|sat|oximetria/.test(s)) return 'spo2';
+    if (/^f\.?\s*r\.?$|respirat|\bi?rpm\b/.test(s)) return 'fr';
+    return null;
+  }
+
+  function tryParseTabularVitals(rawText) {
+    var normalized = String(rawText || '').replace(/\r\n?/g, '\n');
+    var lines = normalized.split('\n').map(function (l) { return l.trim(); }).filter(Boolean);
+    if (!lines.length) return null;
+
+    var delims = ['|', '\t', ';'];
+    var bestDelim = null;
+    var bestCount = 0;
+
+    for (var di = 0; di < delims.length; di++) {
+      var d = delims[di];
+      var matchingLines = 0;
+      for (var li = 0; li < lines.length; li++) {
+        var cnt = lines[li].split(d).length - 1;
+        if (cnt >= 2) matchingLines++;
+      }
+      if (matchingLines > bestCount) {
+        bestCount = matchingLines;
+        bestDelim = d;
+      }
+    }
+
+    if (!bestDelim || bestCount === 0) return null;
+
+    var rowCellsList = [];
+    for (var i = 0; i < lines.length; i++) {
+      if (lines[i].split(bestDelim).length - 1 < 2) continue;
+      var cells = splitTableRow(lines[i], bestDelim);
+      if (isMarkdownSeparatorRow(cells)) continue;
+      rowCellsList.push(cells);
+    }
+    if (!rowCellsList.length) return null;
+
+    // Guard: if data rows contain key-value labels (e.g. "Temp: 36,5 | FC: 78"), defer to KV/unit parser
+    var kvRows = 0;
+    for (var g = 0; g < rowCellsList.length; g++) {
+      var joined = rowCellsList[g].join(' | ');
+      if (LABELED_KV_GUARD_RE.test(joined) && !/data\s*[:=]/i.test(rowCellsList[g][0])) {
+        kvRows++;
+      } else if (LABELED_KV_GUARD_RE.test(joined)) {
+        kvRows++;
+      }
+    }
+    if (kvRows > 0) return null;
+
+    // Detect optional header row
+    var headerIdx = -1;
+    var colMap = {};
+    for (var hi = 0; hi < Math.min(3, rowCellsList.length); hi++) {
+      var cand = rowCellsList[hi];
+      var mappedCount = 0;
+      var tmpMap = {};
+      for (var ci = 0; ci < cand.length; ci++) {
+        var role = detectHeaderRole(cand[ci]);
+        if (role) {
+          tmpMap[role] = ci;
+          mappedCount++;
+        }
+      }
+      if (mappedCount >= 3 && (tmpMap.datetime !== undefined || tmpMap.date !== undefined)) {
+        headerIdx = hi;
+        colMap = tmpMap;
+        break;
+      }
+    }
+
+    var startIdx = headerIdx >= 0 ? headerIdx + 1 : 0;
+    var results = [];
+
+    for (var r = startIdx; r < rowCellsList.length; r++) {
+      var row = rowCellsList[r];
+      var parsedDt = null;
+      var reading = {
+        datetime: '',
+        ts: NaN,
+        glicemia: null,
+        temp: null,
+        fc: null,
+        pas: null,
+        pad: null,
+        spo2: null,
+        fr: null
+      };
+
+      if (headerIdx >= 0) {
+        if (colMap.datetime !== undefined && row[colMap.datetime] !== undefined) {
+          parsedDt = parseCanonicalDateTime(row[colMap.datetime]);
+        } else if (colMap.date !== undefined && colMap.time !== undefined && row[colMap.date] !== undefined && row[colMap.time] !== undefined) {
+          parsedDt = parseDateTime(row[colMap.date], row[colMap.time]);
+        } else if (colMap.date !== undefined && row[colMap.date] !== undefined) {
+          parsedDt = parseCanonicalDateTime(row[colMap.date]);
+        }
+        if (!parsedDt) continue;
+
+        reading.datetime = parsedDt.datetime;
+        reading.ts = parsedDt.ts;
+        if (colMap.glicemia !== undefined && row[colMap.glicemia] !== undefined) {
+          reading.glicemia = parseCellNumber(row[colMap.glicemia], 'glicemia');
+        }
+        if (colMap.temp !== undefined && row[colMap.temp] !== undefined) {
+          reading.temp = parseCellNumber(row[colMap.temp], 'temp');
+        }
+        if (colMap.fc !== undefined && row[colMap.fc] !== undefined) {
+          reading.fc = parseCellNumber(row[colMap.fc], 'fc');
+        }
+        if (colMap.pa !== undefined && row[colMap.pa] !== undefined) {
+          var bp = parseCellBp(row[colMap.pa]);
+          reading.pas = bp.pas;
+          reading.pad = bp.pad;
+        }
+        if (colMap.pas !== undefined && row[colMap.pas] !== undefined && reading.pas === null) {
+          reading.pas = parseCellNumber(row[colMap.pas], 'pas');
+        }
+        if (colMap.pad !== undefined && row[colMap.pad] !== undefined && reading.pad === null) {
+          reading.pad = parseCellNumber(row[colMap.pad], 'pad');
+        }
+        if (colMap.spo2 !== undefined && row[colMap.spo2] !== undefined) {
+          reading.spo2 = parseCellNumber(row[colMap.spo2], 'spo2');
+        }
+        if (colMap.fr !== undefined && row[colMap.fr] !== undefined) {
+          reading.fr = parseCellNumber(row[colMap.fr], 'fr');
+        }
+      } else {
+        // Headerless canonical positional layouts:
+        // 7 cols: [dt, glic, temp, fc, pas/pad, spo2, fr]
+        // 8 cols: [dt, glic, temp, fc, pas/pad, pam(ignored), spo2, fr]
+        //    OR   [date, time, glic, temp, fc, pas/pad, spo2, fr]
+        var offset = 0;
+        if (row.length >= 2 && (BR_DATE_ONLY_RE.test(row[0]) || ISO_DATE_ONLY_RE.test(row[0])) && TIME_ONLY_RE.test(row[1])) {
+          parsedDt = parseDateTime(row[0], row[1]);
+          offset = 1;
+        } else {
+          parsedDt = parseCanonicalDateTime(row[0]);
+        }
+        if (!parsedDt) continue;
+
+        reading.datetime = parsedDt.datetime;
+        reading.ts = parsedDt.ts;
+        var dataCols = row.length - 1 - offset;
+        if (dataCols >= 6) {
+          reading.glicemia = parseCellNumber(row[1 + offset], 'glicemia');
+          reading.temp = parseCellNumber(row[2 + offset], 'temp');
+          reading.fc = parseCellNumber(row[3 + offset], 'fc');
+          var bpCanon = parseCellBp(row[4 + offset]);
+          reading.pas = bpCanon.pas;
+          reading.pad = bpCanon.pad;
+
+          // If 7 data cols (8 total with combined dt): index 5+offset is P.A.M. (ignored!)
+          if (dataCols >= 7) {
+            reading.spo2 = parseCellNumber(row[6 + offset], 'spo2');
+            reading.fr = parseCellNumber(row[7 + offset], 'fr');
+          } else {
+            reading.spo2 = parseCellNumber(row[5 + offset], 'spo2');
+            reading.fr = parseCellNumber(row[6 + offset], 'fr');
+          }
+        } else {
+          continue;
+        }
+      }
+
+      if (hasAnyVital(reading)) {
+        results.push(reading);
+      }
+    }
+
+    if (results.length === 0) return null;
+    results.sort(function (a, b) { return a.ts - b.ts; });
+    return results;
+  }
+
+  /* ================= OCR (x, y) ROW RECONSTRUCTION ================= */
+
   function extractLinesFromOcrData(data) {
     if (!data) return [];
     if (Array.isArray(data.lines) && data.lines.length > 0) {
@@ -287,7 +661,6 @@
         if (Math.abs(m) <= 0.15) slopes.push(m);
       }
     }
-    // Fallback: pairwise adjacent words at similar height (handles PSM 11 where lines have 1 word)
     if (slopes.length < 2 && words.length >= 4) {
       var medH = Math.max(8, Math.min(120, median(words.map(function (w) { return w.h; }))));
       var byX = words.slice().sort(function (a, b) { return a.xMid - b.xMid; });
@@ -315,7 +688,7 @@
     var count = 0;
     for (var i = 0; i < words.length; i++) {
       var t = String(words[i].text || '').toUpperCase();
-      if (/M[G6Q]\s*[\/\\|I1l.,]?\s*[D0O][L1I]|GRAUS?|C[E3]L[S5$][I1L!|N]*U?[S5$]?|\b[B83]P[MN]\b|[MN]{1,2}\s*[HN][G6089QO]|P[E3O]RC[E3]NT|PORCENTAGEM|\bR[PF][MN]\b|\(\s*°?\s*C\s*\)|\(\s*%\s*\)/.test(t)) {
+      if (/M[G6Q]\s*[\/\\|I1l.,]?\s*[D0O][L1I]|GRAUS?|C[E3]L[S5$][I1L!|N]*U?[S5$]?|\b[B83]P[MN]\b|[MN]{1,2}\s*[HN][G6089QO]|P[E3O]RC[E3]NT|PORCENTAGEM|\bI?M?R[PF][MN]\b|\(\s*°?\s*C\s*\)|\(\s*%\s*\)/.test(t)) {
         count++;
       }
     }
@@ -454,14 +827,13 @@
       rows[ri].words.sort(function (a, b) { return a.x0 - b.x0; });
     }
 
-    // Rescue 2-line wrapped cells: attach unit-only row i+1 tokens to nearest value token on row i
     var structuredRows = [];
     for (var idx = 0; idx < rows.length; idx++) {
       var cur = rows[idx];
       var nxt = idx + 1 < rows.length ? rows[idx + 1] : null;
       if (nxt && (nxt.yAdj - cur.yAdj) <= medH * 3.2 && isUnitOnlyRow(nxt.words)) {
         var curTokens = cur.words.map(function (w) {
-          return { text: w.text, x0: w.x0, x1: w.x1, xMid: w.xMid, suffix: '', origWord: w };
+          return { text: w.text, x0: w.x0, x1: w.x1, xMid: w.xMid, suffix: '' };
         });
         var chunks = groupUnitChunks(nxt.words);
         for (var c = 0; c < chunks.length; c++) {
@@ -479,7 +851,6 @@
               continue;
             }
           }
-          // Prefer numeric value tokens aligned on left-edge (x0) or xMid; skip single-digit icon noise (e.g. "4" from ▲)
           var bestIdx = -1;
           var bestScore = Infinity;
           var isMmhg = /[MN]{1,2}\s*[HN][G6089QO]/i.test(ch.text);
@@ -490,11 +861,8 @@
             var dxMid = Math.abs(tok.xMid - ch.xMid);
             var dxLeft = Math.abs(tok.x0 - ch.x0);
             var score = Math.min(dxMid, dxLeft * 0.9);
-            // Penalize stray single-digit icon reads like "4" / "1"
             if (/^\D*\d\D*$/.test(tok.text)) score += medH * 6;
-            // Slightly prefer slash-separated tokens for (MMHG) when close
             if (isMmhg && /[\/\\|]/.test(tok.text)) score -= medH * 1.2;
-            // Never jump way across another column
             if (dxMid > Math.max(220, (maxX - minX) * 0.16) && dxLeft > Math.max(160, (maxX - minX) * 0.12)) {
               continue;
             }
@@ -508,12 +876,7 @@
           }
         }
         var mergedWords = curTokens.map(function (tok) {
-          return {
-            text: tok.text + tok.suffix,
-            x0: tok.x0,
-            x1: tok.x1,
-            xMid: tok.xMid
-          };
+          return { text: tok.text + tok.suffix, x0: tok.x0, x1: tok.x1, xMid: tok.xMid };
         });
         structuredRows.push({
           words: mergedWords,
@@ -543,9 +906,13 @@
     return reconstructRowsFromOcrData(data).text;
   }
 
+  /* ================= UNIT-ANCHORED + LABELED KV PARSER ================= */
+
   function normalizeTextForParsing(rawText) {
     return String(rawText || '')
       .replace(/\r\n?/g, '\n')
+      .replace(/\*\*|__/g, '')
+      .replace(/`/g, '')
       .replace(/[\u00A0\t]+/g, ' ')
       .replace(/[\u2044\u2215\uFF0F]/g, '/')
       .replace(/[\uFF1A]/g, ':')
@@ -560,37 +927,83 @@
     s = s.replace(/(\d)\s*,\s*(\d)/g, '$1.$2');
     // Normalize brackets around unit-like text
     s = s.replace(/[\[{<]\s*([^\]})>]{1,24}?)\s*[\]}>]/g, '($1)');
-    // Fix common OCR unit labels even when parentheses are missing or fused with icon letters
-    // 1. MG/DL
-    s = s.replace(/[\(\[|Il1]?\s*M[G6Q]\s*[\/\\|I1l.,]?\s*[D0O][L1I]\s*[\)\]|Il]?/g, ' (MG/DL) ');
-    // 2. GRAU CELSIUS
-    s = s.replace(/[\(\[|Il1]?\s*GRAUS?\s*C[E3]L[S5$][I1L!|N]*U?[S5$]?\s*[\)\]|Il]?/g, ' (GRAU CELSIUS) ');
+    // Normalize rare OCR case where "(" fused as "1" directly before a unit closing with ")" (e.g. "781BPM)")
+    s = s.replace(/(\d{2,3})1\s*(M[G6Q]\s*[\/\\|I1l.,]?\s*[D0O][L1I]|GRAUS?\s*C[E3]L[S5$][I1L!|N]*U?[S5$]?|PORCENTAGEM|P[E3O]RC[E3]NT[A4]?[G6C]?[E3B]?[MNW]?|(?:MM|MN|NM)\s*[HN][G6089QO]|[B83]P[MN]|(?:I|M)?R[PF][MN])\s*\)/g, '$1 ($2)');
+    // Fix OCR & human unit labels even without parentheses (never strip trailing digit 1 from values!)
+    s = s.replace(/[\(\[|]?\s*\bM[G6Q]\s*[\/\\|I1l.,]?\s*[D0O][L1I]\b\s*[\)\]|]?/g, ' (MG/DL) ');
+    s = s.replace(/[\(\[|]?\s*\bGRAUS?\s*C[E3]L[S5$][I1L!|N]*U?[S5$]?\s*[\)\]|]?/g, ' (GRAU CELSIUS) ');
     s = s.replace(/\(\s*CELSIUS\s*\)/g, ' (GRAU CELSIUS) ');
-    // 3. PERCENTAGEM (separate fused trailing junk like "PERCENTAGEMNL6.0" -> "(PERCENTAGEM) NL6.0")
-    s = s.replace(/[\(\[|Il1]?\s*(?:PORCENTAGEM|P[E3O]RC[E3]NT[A4]?[G6C]?[E3B]?[MNW]?)\s*[\)\]|]?/g, ' (PERCENTAGEM) ');
-    // 4. MMHG
-    s = s.replace(/[\(\[|Il1]?\s*(?:MM|MN|NM)\s*[HN][G6089QO]\s*[\)\]|Il]?/g, ' (MMHG) ');
-    // 5. BPM
-    s = s.replace(/[\(\[|Il1]?\s*[B83]P[MN]\s*[\)\]|Il]?/g, ' (BPM) ');
-    // 6. RPM
-    s = s.replace(/[\(\[|Il1]?\s*R[PF][MN]\s*[\)\]|Il]?/g, ' (RPM) ');
-    // 7. Fallback °C and %
-    s = s.replace(/\(\s*°\s*C\s*\)|\(\s*º\s*C\s*\)/g, ' (°C) ');
-    s = s.replace(/\(\s*%\s*\)/g, ' (%) ');
-    // Collapse double parens/whitespace created by replacements
+    s = s.replace(/[\(\[|]?\s*\b(?:PORCENTAGEM|P[E3O]RC[E3]NT[A4]?[G6C]?[E3B]?[MNW]?)\s*[\)\]|]?/g, ' (PERCENTAGEM) ');
+    s = s.replace(/[\(\[|]?\s*\b(?:MM|MN|NM)\s*[HN][G6089QO]\b\s*[\)\]|]?/g, ' (MMHG) ');
+    s = s.replace(/[\(\[|]?\s*\b[B83]P[MN]\b\s*[\)\]|]?/g, ' (BPM) ');
+    // Support IRPM / MRPM / RPM without eating trailing digits of the preceding number
+    s = s.replace(/[\(\[|]?\s*\b(?:I|M)?R[PF][MN]\b\s*[\)\]|]?/g, ' (RPM) ');
+    // Bare °C / ºC / %
+    s = s.replace(/\(\s*°\s*C\s*\)|\(\s*º\s*C\s*\)|[°º]\s*C\b/g, ' (°C) ');
+    s = s.replace(/\(\s*%\s*\)|(\d+(?:\.\d+)?)\s*%/g, function (full, num) {
+      return num ? num + ' (%)' : ' (%) ';
+    });
+    // Collapse double parens/whitespace
     s = s.replace(/\(\s*\(/g, '(').replace(/\)\s*\)/g, ')');
     s = s.replace(/\s+/g, ' ').trim();
-    // Clean single stray letter/symbol icon glued immediately before >=2 digits right before a unit
+    // Clean single stray letter icon glued immediately before >=2 digits right before a unit
     s = s.replace(/(?:^|\s)[A-Z](?=\d{2,}(?:\.\d+)?\s*\((?:MG\/DL|GRAU CELSIUS|BPM|MMHG|PERCENTAGEM|RPM|°C|%)\))/g, ' ');
-    // Repair space-split decimal in temperature right before (GRAU CELSIUS): "36 5 (GRAU CELSIUS)" -> "36.5 (GRAU CELSIUS)"
+    // Repair space-split decimal in temperature right before (GRAU CELSIUS)
     s = s.replace(/(?:^|[^\d.])(\d{2})\s+(\d)\s*\(GRAU CELSIUS\)/g, ' $1.$2 (GRAU CELSIUS)');
-    // Normalize OCR separators around slash in BP values (e.g. "120 / 80 (MMHG)", "120 | 80 (MMHG)", "120 l 80 (MMHG)")
-    s = s.replace(/(\d+(?:\.\d+)?)\s*[\/\\|lI]\s*(\d+(?:\.\d+)?)\s*\(MMHG\)/g, '$1/$2 (MMHG)');
+    // Normalize OCR separators and "x" / "×" in BP values before (MMHG)
+    s = s.replace(/(\d+(?:\.\d+)?)\s*[\/\\|lIxX×]\s*(\d+(?:\.\d+)?)\s*\(MMHG\)/g, '$1/$2 (MMHG)');
     return s.replace(/\s+/g, ' ').trim();
   }
 
+  function applyLabeledFallback(rawWorking, reading) {
+    // Use accent-folded copy so "Temperatura", "Pressão", "Frequência", "Saturação" match reliably
+    var folded = String(rawWorking || '')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/(\d)\s*,\s*(\d)/g, '$1.$2');
+
+    // Remove PAM / P.A.M. segments so mean arterial pressure never leaks into PA/PAS/PAD
+    var noPam = folded.replace(/\bP\.?\s*A\.?\s*M\.?\s*[:=]?\s*\d+(?:\.\d+)?(?:\s*\(?\s*MM\s*HG\s*\)?)?/gi, ' ');
+
+    if (reading.glicemia === null) {
+      var gm = noPam.match(/\b(?:GLIC(?:EMIA|E)?|HGT|DEXTRO)\s*[:=]?\s*(\d+(?:\.\d+)?)/i);
+      if (gm) reading.glicemia = recoverDroppedDecimal(gm[1], 'glicemia');
+    }
+    if (reading.temp === null) {
+      var tm = noPam.match(/\b(?:TEMP(?:ERATURA)?|TAX)\s*\.?\s*[:=]?\s*(\d+(?:\.\d+)?)/i);
+      if (tm) reading.temp = recoverDroppedDecimal(tm[1], 'temp');
+    }
+    if (reading.fc === null) {
+      var fm = noPam.match(/\b(?:F\.?\s*C\.?|FREQ(?:UENCIA)?\s*CARDIACA|PULSO)\s*[:=]?\s*(\d+(?:\.\d+)?)/i);
+      if (fm) reading.fc = recoverDroppedDecimal(fm[1], 'fc');
+    }
+    if (reading.pas === null && reading.pad === null) {
+      var bpm = noPam.match(/\b(?:P\.?\s*A\.?|PRESSAO(?:\s*ARTERIAL)?)\s*[:=]?\s*(\d+(?:\.\d+)?)\s*[\/\\|xX×]\s*(\d+(?:\.\d+)?)/i);
+      if (bpm) {
+        reading.pas = recoverDroppedDecimal(bpm[1], 'pas');
+        reading.pad = recoverDroppedDecimal(bpm[2], 'pad');
+      }
+    }
+    if (reading.pas === null) {
+      var pasm = noPam.match(/\bP\.?\s*A\.?\s*S\.?\s*[:=]?\s*(\d+(?:\.\d+)?)/i);
+      if (pasm) reading.pas = recoverDroppedDecimal(pasm[1], 'pas');
+    }
+    if (reading.pad === null) {
+      var padm = noPam.match(/\bP\.?\s*A\.?\s*D\.?\s*[:=]?\s*(\d+(?:\.\d+)?)/i);
+      if (padm) reading.pad = recoverDroppedDecimal(padm[1], 'pad');
+    }
+    if (reading.spo2 === null) {
+      var sm = noPam.match(/\b(?:SPO2|SAT(?:O2|URACAO)?(?:\s*O2)?)\s*[:=]?\s*(\d+(?:\.\d+)?)/i);
+      if (sm) reading.spo2 = recoverDroppedDecimal(sm[1], 'spo2');
+    }
+    if (reading.fr === null) {
+      var frm = noPam.match(/\b(?:F\.?\s*R\.?|FREQ(?:UENCIA)?\s*RESP(?:IRATORIA)?)\s*[:=]?\s*(\d+(?:\.\d+)?)/i);
+      if (frm) reading.fr = recoverDroppedDecimal(frm[1], 'fr');
+    }
+  }
+
   function extractRecordFromSegment(segment) {
-    var cleanedSeg = preCleanDateTimeTokens(segment);
+    var cleanedSeg = preCleanDateTimeTokens(stripMarkdownInline(segment));
     var dateMatch = cleanedSeg.match(DATE_TOKEN_RE);
     if (!dateMatch) return null;
 
@@ -600,13 +1013,13 @@
     var fullDtRangeEnd = afterDateIdx;
     var timeStr = null;
 
-    // 1. Direct time with separator (: ; . ,)
-    var timeMatch = restAfterDate.match(/^[^0-9A-Za-z]{0,10}([0-2Oo]?\d\s*[:;.,]\s*[0-5Oo]\d(?:\s*[:;.,]\s*\d{2})?)/);
+    // 1. Direct time after optional connector (spaces, T, às, as, -, —, ,, |)
+    var timeMatch = restAfterDate.match(/^(?:[^0-9A-Za-z]{0,10}|(?:\s*(?:[Tt]|[àa]s\b)\s*)|\s+)([0-2Oo]?\d\s*(?:[:;.,]|h)\s*[0-5Oo]\d(?:\s*[:;.,]\s*\d{2})?)/i);
     if (timeMatch) {
       timeStr = timeMatch[1];
       fullDtRangeEnd = afterDateIdx + timeMatch[0].length;
     } else {
-      // 2. Broader search within first ~32 chars (stray icon word/letter between date and time)
+      // 2. Broader search within first ~32 chars
       var nearTime = restAfterDate.slice(0, 32).match(TIME_TOKEN_RE);
       if (nearTime) {
         timeStr = nearTime[1] + ':' + nearTime[2];
@@ -626,6 +1039,7 @@
     if (!parsedDt) return null;
 
     var working = cleanedSeg.slice(0, fullDtRangeStart) + ' ' + cleanedSeg.slice(fullDtRangeEnd);
+    // Strip PAM labeled entries before unit regexes too so "PAM: 93 mmHg" never causes trouble
     var norm = normalizeOcrQuirks(working);
 
     var glicMatch = norm.match(/(?:^|[^\d.])(\d+(?:\.\d+)?)\s*\(MG\/DL\)/);
@@ -635,7 +1049,7 @@
     }
     var fcMatch = norm.match(/(?:^|[^\d.])(\d+(?:\.\d+)?)\s*\(BPM\)/);
 
-    // BP: slash-separated pair before (MMHG), or fallback space-separated pair when pas > pad (ignores single-value P.A.M.)
+    // BP: slash-separated pair before (MMHG), or fallback space-separated pair when pas > pad
     var bpMatch = norm.match(/(?:^|[^\d.])(\d+(?:\.\d+)?)\/(\d+(?:\.\d+)?)\s*\(MMHG\)/);
     var pasVal = bpMatch ? recoverDroppedDecimal(bpMatch[1], 'pas') : null;
     var padVal = bpMatch ? recoverDroppedDecimal(bpMatch[2], 'pad') : null;
@@ -656,7 +1070,6 @@
       spo2Match = norm.match(/(?:^|[^\d.])(\d+(?:\.\d+)?)\s*\(%\)/);
     }
 
-    // FR: normal match before (RPM), plus recovery if "PERCENTAGEM" fused with icon + "16.0" -> "NL6.0" / "I6.0"
     var frIconFused = norm.match(/[IL|](\d(?:\.\d+)?)\s*\(RPM\)/);
     var frMatch = norm.match(/(?:^|[^\d.])(\d+(?:\.\d+)?)\s*\(RPM\)/);
     var frVal = frMatch ? recoverDroppedDecimal(frMatch[1], 'fr') : null;
@@ -679,23 +1092,44 @@
       fr: frVal
     };
 
+    // Labeled Key-Value fallback for Gemini bullet lists / prose (never touches non-null fields, ignores PAM)
+    if (
+      reading.glicemia === null || reading.temp === null || reading.fc === null ||
+      reading.pas === null || reading.pad === null || reading.spo2 === null || reading.fr === null
+    ) {
+      applyLabeledFallback(working, reading);
+    }
+
     if (!hasAnyVital(reading)) return null;
     return reading;
   }
 
   function parseVitalsText(rawText) {
-    var normalized = normalizeTextForParsing(rawText);
-    if (!normalized.trim()) return [];
+    var raw = String(rawText || '').trim();
+    if (!raw) return [];
 
-    // Pre-clean glued dates before splitting lines
+    // 1. JSON array / object support
+    var jsonRows = tryParseJsonVitals(raw);
+    if (jsonRows && jsonRows.length > 0) {
+      return jsonRows;
+    }
+
+    // 2. Tabular support (Markdown pipe, bare pipe, TSV, semicolon CSV)
+    var tabularRows = tryParseTabularVitals(raw);
+    if (tabularRows && tabularRows.length > 0) {
+      return tabularRows;
+    }
+
+    // 3. Record-grouped unit-anchored + labeled key-value parser (EMR, Gemini bullet lists, Live Text)
+    var normalized = normalizeTextForParsing(raw);
     normalized = preCleanDateTimeTokens(normalized);
 
     var rawLines = normalized.split('\n');
     var chunks = [];
-    var splitRe = /(?=\b\d{1,2}\s*[\/\\|.\-]\s*\d{1,2}\s*[\/\\|.\-]\s*\d{2,4}\b)/;
+    var splitRe = new RegExp('(?=\\b' + ANY_DATE_SRC + '\\b)');
 
     for (var i = 0; i < rawLines.length; i++) {
-      var line = rawLines[i].trim();
+      var line = rawLines[i].replace(/^\s*[-*•]\s+/, '').trim();
       if (!line) continue;
       var parts = line.split(splitRe);
       for (var p = 0; p < parts.length; p++) {
@@ -726,6 +1160,8 @@
     results.sort(function (a, b) { return a.ts - b.ts; });
     return results;
   }
+
+  /* ================= OCR HYBRID COLUMN-X RESCUE ================= */
 
   function isPhysioValid(field, value) {
     if (value === null || value === undefined || !Number.isFinite(value)) return false;
@@ -761,7 +1197,6 @@
           else if (/S?PO2|SAT/.test(up)) samples.spo2.push(tok.xMid);
           else if (/^F\.?R\.?$/.test(up) || /^FR$/.test(up)) samples.fr.push(tok.xMid);
         } else {
-          // Anchor from matched unit tokens in body rows
           var normUp = normalizeOcrQuirks(up);
           if (/\(MG\/DL\)/.test(normUp)) samples.glicemia.push(/\d/.test(tok.text) ? tok.xMid : prevX);
           else if (/\(GRAU CELSIUS\)|\(°C\)/.test(normUp)) samples.temp.push(/\d/.test(tok.text) ? tok.xMid : prevX);
@@ -812,7 +1247,6 @@
       if (!DATE_TOKEN_RE.test(cleanedText)) continue;
       var parsed = extractRecordFromSegment(cleanedText);
 
-      // Hybrid column-X rescue for missing fields in rows whose date+time matched
       if (parsed && hasColumns) {
         var missing = [];
         for (var f = 0; f < VITAL_FIELDS.length; f++) {
@@ -828,7 +1262,6 @@
             if (!col || col.key === 'pam') continue;
             if (col.dist > 180) continue;
 
-            // Clean stray icon prefix/suffix from numeric candidate
             var cleanTok = tok.text.replace(/,/g, '.').replace(/^[^0-9]+/, '').replace(/[^0-9./\\|]+$/, '');
             if (col.key === 'pa' && (parsed.pas === null || parsed.pad === null)) {
               var pair = cleanTok.match(/^(\d+(?:\.\d+)?)\s*[\/\\|lI]\s*(\d+(?:\.\d+)?)/);
@@ -858,7 +1291,6 @@
       }
     }
 
-    // Fallback to plain parseVitalsText if structured row pass found fewer rows (e.g., multiline cells)
     var fallback = parseVitalsText(text);
     if (results.length === 0 && fallback.length > 0) {
       results = fallback;

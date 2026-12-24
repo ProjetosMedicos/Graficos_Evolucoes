@@ -9,11 +9,22 @@
 
   var state = Storage.loadState();
   var currentTab = 'registrar';
-  var currentEntryMode = 'ocr';
+  var currentEntryMode = 'text';
   var currentOcrLang = 'por';
   var currentOcrMode = 'auto';
   var selectedEvolutionDay = 'all';
   var toastTimer = null;
+
+  var GEMINI_PROMPT = [
+    'Extraia todos os sinais vitais desta imagem de prontuário, ignorando qualquer nome ou dado pessoal do paciente.',
+    'Retorne APENAS uma linha por horário, sem explicações e sem markdown extra, exatamente neste formato separado por |:',
+    'DD/MM/AAAA HH:MM | GLICEMIA | TEMP | FC | PAS/PAD | SPO2 | FR',
+    '',
+    'Regras:',
+    '- Ignore segundos (:SS) na hora e ignore a coluna P.A.M.',
+    '- Use "-" para qualquer campo vazio.',
+    '- Remova as unidades e ícones (círculos/setas), deixando só os números (1 casa decimal na temperatura, inteiros nos demais; PAS/PAD como 120/80).'
+  ].join('\n');
 
   // Interactive crop/rotate state
   var cropState = {
@@ -35,12 +46,11 @@
   var lastExportedPng = null;
 
   var SAMPLE_RAW_TEXT = [
-    'Data e Hora da Coleta  GLICE  TEMP.  F.C.  P.A.S. / P.A.D.  P.A.M.  SPO2  F.R.',
-    '20/12/2026 06:15:00  ● 64.0 (MG/DL)  36.7 (GRAU CELSIUS)  74.0 (BPM)  112.0 / 70.0 (MMHG)  84.0 (MMHG)  96.0 (PERCENTAGEM)  16.0 (RPM)',
-    '20/12/2026 12:30:00  ↑ 148.0 (MG/DL)  ↑ 38.2 (GRAU CELSIUS)  98.0 (BPM)  132.0 / 84.0 (MMHG)  100.0 (MMHG)  94.0 (PERCENTAGEM)  ↑ 22.0 (RPM)',
-    '21/12/2026 07:00:00  95.0 (MG/DL)  36.5 (GRAU CELSIUS)  69.0 (BPM)  118.0 / 74.0 (MMHG)  89.0 (MMHG)  97.0 (PERCENTAGEM)  16.0 (RPM)',
-    '21/12/2026 14:20:00  140.0 (MG/DL)  36.9 (GRAU CELSIUS)  81.0 (BPM)  126.0 / 80.0 (MMHG)  95.0 (MMHG)  98.0 (PERCENTAGEM)  18.0 (RPM)',
-    '22/12/2026 08:30:00  102.0 (MG/DL)  36.6 (GRAU CELSIUS)  75.0 (BPM)  110.0 / 70.0 (MMHG)  83.0 (MMHG)  98.0 (PERCENTAGEM)'
+    '20/12/2026 06:15 | 64 | 36.7 | 74 | 112/70 | 96 | 16',
+    '20/12/2026 12:30 | 148 | 38.2 | 98 | 132/84 | 94 | 22',
+    '21/12/2026 07:00 | 95 | 36.5 | 69 | 118/74 | 97 | 16',
+    '21/12/2026 14:20 | 140 | 36.9 | 81 | 126/80 | 98 | 18',
+    '22/12/2026 08:30 | 102 | 36.6 | 75 | 110/70 | 98 | -'
   ].join('\n');
 
   function $(id) {
@@ -1278,15 +1288,45 @@
     });
     $('btnOcrFallbackText').addEventListener('click', function () { switchEntryMode('text'); });
 
+    // Gemini prompt helper
+    if ($('geminiPromptPreview')) {
+      $('geminiPromptPreview').textContent = GEMINI_PROMPT;
+    }
+    if ($('btnCopyGeminiPrompt')) {
+      $('btnCopyGeminiPrompt').addEventListener('click', function () {
+        copyTextToClipboard(GEMINI_PROMPT, 'Prompt copiado! Envie a foto no Gemini e cole a resposta aqui.');
+      });
+    }
+    if ($('btnPasteClipboard')) {
+      $('btnPasteClipboard').addEventListener('click', async function () {
+        var ta = $('rawTextInput');
+        try {
+          if (navigator.clipboard && typeof navigator.clipboard.readText === 'function') {
+            var clip = await navigator.clipboard.readText();
+            if (clip && clip.trim()) {
+              ta.value = clip;
+              ta.focus();
+              showToast('Texto colado da área de transferência!', 'success');
+              return;
+            }
+            showToast('A área de transferência está vazia.', 'error');
+            return;
+          }
+        } catch (_) {}
+        ta.focus();
+        showToast('Toque e segure no campo para colar o texto.', '');
+      });
+    }
+
     // Paste text mode
     $('btnParseText').addEventListener('click', function () {
       var bed = Storage.getActiveBed(state);
       if (!bed) return showToast('Crie ou selecione um leito primeiro.', 'error');
       var raw = $('rawTextInput').value;
-      if (!raw.trim()) return showToast('Cole o texto da tabela antes de extrair.', 'error');
+      if (!raw.trim()) return showToast('Cole o texto com os sinais vitais antes de extrair.', 'error');
       var parsed = Parser.parseVitalsText(raw);
       if (parsed.length === 0) {
-        showToast('Nenhuma linha válida encontrada. Confira as unidades ou adicione na conferência.', 'error');
+        showToast('Nenhuma linha válida encontrada. Confira o formato ou adicione na conferência.', 'error');
       }
       openReviewModal(parsed, { reconstructedText: raw.trim() });
     });

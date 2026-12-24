@@ -15,11 +15,11 @@ Aplicação web standalone (**HTML, CSS e JavaScript puros**, sem backend e sem 
    - Ações de alta: **Limpar na alta** ou **Arquivar na alta** (com restauração posterior).
    - **Backup / Restaurar (JSON)** com validação e modos **Mesclar** ou **Substituir tudo**.
 
-2. **Entrada de Dados 100% Local**
-   - **Print / Foto (OCR offline via `Tesseract.js`):** pré-processamento em `<canvas>` oculto (escala de cinza, inversão automática para telas escuras, suavização leve 3×3 para reduzir efeito *moiré*, estiramento de contraste e upscaling 2× para baixa resolução), reconstrução de linhas por coordenadas `(x, y)` e extração ancorada nas unidades (`(MG/DL)`, `(GRAU CELSIUS)`, `(BPM)`, `(MMHG)` com `PAS/PAD` ignorando `P.A.M.`, `(PERCENTAGEM)`, `(RPM)`).
-   - **Colar Texto:** compatível com o "Escanear Texto" nativo do iOS/Android ou colagem direta.
+2. **Entrada de Dados**
+   - **Fluxo recomendado (Gemini → Colar Texto):** toque em **Copiar prompt p/ Gemini**, envie a foto/print da tabela no Gemini e cole a resposta no app. O parser aceita automaticamente linhas com `|`, tabelas Markdown, TSV, CSV com `;`, listas com marcadores (`Glicemia:`, `Temp:`, `FC:`, `PA:`, `SpO₂:`, `FR:`), JSON, datas `DD/MM/AAAA` ou ISO (`AAAA-MM-DD`), `às` / `08h30`, `irpm`, `120x80` e texto bruto do prontuário (inclusive "Escanear Texto" nativo do celular), sempre ignorando `P.A.M.`.
    - **Inserção Manual Rápida:** formulário compacto com atalho **Agora**.
-   - **Tela de Conferência:** mini-tabela editável em 1 toque antes de salvar, com alertas de faixa e status de deduplicação (`Novo`, `Mesclar`, `Duplicado`).
+   - **Foto / OCR local (`Tesseract.js`, opcional):** pré-processamento em `<canvas>` oculto com recorte/rotação e 2 passadas locais.
+   - **Tela de Conferência:** mini-tabela editável em 1 toque antes de salvar, com alertas de faixa, re-extração de texto e status de deduplicação (`Novo`, `Mesclar`, `Duplicado`).
    - **Deduplicação automática:** compara `DD/MM/AAAA HH:MM`; preenche apenas campos vazios em horários existentes e ignora duplicatas exatas.
 
 3. **Gráficos Empilhados (`Chart.js`)**
