@@ -775,6 +775,52 @@ select:focus-visible {
   line-height: 1.5;
 }
 
+.ocr-crop-stage {
+  background: var(--bg-subtle);
+  border: 0.5px solid var(--separator);
+  border-radius: 14px;
+  padding: 12px;
+  margin-bottom: 12px;
+}
+
+.ocr-crop-hint {
+  margin: 0 0 8px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--label-secondary);
+  text-align: center;
+}
+
+.ocr-crop-canvas-wrap {
+  width: 100%;
+  border-radius: 10px;
+  overflow: hidden;
+  background: #1C1C1E;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 10px;
+}
+
+#ocrCropCanvas {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: 340px;
+  touch-action: none;
+  cursor: crosshair;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.crop-tools-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
 /* Charts */
 .charts-toolbar {
   display: flex;
