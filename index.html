@@ -13,17 +13,15 @@
   <link rel="manifest" href="./manifest.webmanifest">
   <link rel="icon" type="image/svg+xml" href="./icons/icon.svg">
   <link rel="apple-touch-icon" sizes="180x180" href="./icons/apple-touch-icon-180.png">
-  <link rel="stylesheet" href="./styles.css?v=6">
+  <link rel="stylesheet" href="./styles.css?v=7">
 </head>
 <body>
   <header class="app-header">
     <div class="app-header-inner">
       <div class="brand-group">
-        <img class="brand-icon" src="./icons/icon.svg" alt="" width="30" height="30">
-        <div>
-          <h1 class="app-title">Sinais Vitais</h1>
-          <span class="offline-dot-label" id="localStatusLabel">100% local · sem nomes</span>
-        </div>
+        <img class="brand-icon" src="./icons/icon.svg" alt="" width="28" height="28">
+        <h1 class="app-title">Sinais Vitais</h1>
+        <span class="offline-pill" id="localStatusLabel" hidden>Offline</span>
       </div>
       <div class="header-actions">
         <button type="button" class="icon-btn" id="btnOpenBeds" aria-label="Gerenciar leitos">
@@ -83,7 +81,7 @@
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>
         </svg>
-        <span><strong>Privacidade garantida:</strong> todos os dados ficam apenas neste navegador. Não use nome completo — identifique apenas por leito e tag curta.</span>
+        <span>Dados 100% locais · identifique apenas por leito</span>
       </div>
 
       <div class="segmented" role="tablist" aria-label="Modo de entrada">
@@ -94,23 +92,8 @@
 
       <!-- Mode: Paste Text (Default - #CONTROLES / #LAB / Gemini) -->
       <div id="entryPaneText" class="card">
-        <h3 class="card-title">Colar evolução (#CONTROLES / #LAB)</h3>
-        <p class="card-desc">Cole direto o bloco <strong># CONTROLES</strong> e <strong>#LAB</strong> da evolução (com ou sem ano), ou resposta do <strong>Gemini</strong> (<code>|</code>, Markdown, lista ou JSON).</p>
-
-        <div class="gemini-helper">
-          <div class="gemini-helper-head">
-            <span class="gemini-helper-badge">Fluxo rápido com Gemini (opcional)</span>
-          </div>
-          <p class="gemini-helper-desc">Envie a foto ou print da tabela no Gemini com este prompt e cole a resposta abaixo:</p>
-          <button type="button" class="btn btn-secondary btn-sm" id="btnCopyGeminiPrompt">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
-            Copiar prompt p/ Gemini
-          </button>
-          <details class="gemini-prompt-details">
-            <summary>Ver prompt</summary>
-            <pre class="gemini-prompt-pre" id="geminiPromptPreview"></pre>
-          </details>
-        </div>
+        <h3 class="card-title">Colar evolução</h3>
+        <p class="card-desc">Aceita <strong># CONTROLES</strong>, <strong>#LAB</strong> ou tabela horária.</p>
 
         <div class="field">
           <label for="rawTextInput">Cole # CONTROLES, #LAB ou sinais horários</label>
@@ -123,6 +106,23 @@
           <button type="button" class="btn btn-neutral btn-sm" id="btnClearRawText">Limpar</button>
           <button type="button" class="btn btn-neutral btn-sm" id="btnFillSampleText">Exemplo</button>
         </div>
+
+        <details class="collapsible" style="margin-top:12px;">
+          <summary>Usar prompt no Gemini (opcional)</summary>
+          <div class="collapsible-body">
+            <div class="gemini-helper" style="margin-bottom:0;">
+              <p class="gemini-helper-desc">Envie a foto ou print da tabela no Gemini com este prompt e cole a resposta acima:</p>
+              <button type="button" class="btn btn-secondary btn-sm" id="btnCopyGeminiPrompt">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+                Copiar prompt p/ Gemini
+              </button>
+              <details class="gemini-prompt-details">
+                <summary>Ver prompt</summary>
+                <pre class="gemini-prompt-pre" id="geminiPromptPreview"></pre>
+              </details>
+            </div>
+          </div>
+        </details>
       </div>
 
       <!-- Mode: OCR -->
@@ -311,7 +311,7 @@
             <div class="chart-header">
               <div>
                 <h3 class="chart-title">Temperatura (°C)</h3>
-                <p class="chart-sub" id="tempChartSub">Linha vermelha pontilhada em 37,8 °C (febre)</p>
+                <p class="chart-sub" id="tempChartSub">Febre ≥ 37,8 °C</p>
               </div>
               <span class="chart-stat tabular" id="statTemp">—</span>
             </div>
@@ -324,7 +324,7 @@
             <div class="chart-header">
               <div>
                 <h3 class="chart-title">Pressão Arterial (mmHg)</h3>
-                <p class="chart-sub" id="paChartSub">PAS (azul) e PAD (índigo) com faixa entre curvas</p>
+                <p class="chart-sub" id="paChartSub">PAS (azul) e PAD (índigo)</p>
               </div>
               <span class="chart-stat tabular" id="statPa">—</span>
             </div>
@@ -336,7 +336,7 @@
             <div class="chart-header">
               <div>
                 <h3 class="chart-title">Frequência Cardíaca (bpm)</h3>
-                <p class="chart-sub" id="fcChartSub">Destaque em vermelho para FC &lt; 60 ou &gt; 100 bpm</p>
+                <p class="chart-sub" id="fcChartSub">Alerta &lt; 60 ou &gt; 100 bpm</p>
               </div>
               <span class="chart-stat tabular" id="statFc">—</span>
             </div>
@@ -348,7 +348,7 @@
             <div class="chart-header">
               <div>
                 <h3 class="chart-title">SpO₂ (%)</h3>
-                <p class="chart-sub" id="spo2ChartSub">Destaque em âmbar (&lt; 95%) e vermelho (&lt; 92%)</p>
+                <p class="chart-sub" id="spo2ChartSub">Alerta &lt; 95%</p>
               </div>
               <span class="chart-stat tabular" id="statSpo2">—</span>
             </div>
@@ -360,7 +360,7 @@
             <div class="chart-header">
               <div>
                 <h3 class="chart-title">Glicemia Capilar (mg/dL)</h3>
-                <p class="chart-sub">Destaque visual para &lt; 70 (vermelho) e &gt; 140 (âmbar)</p>
+                <p class="chart-sub">Ref.: 70–140 mg/dL</p>
               </div>
               <span class="chart-stat tabular" id="statGlicemia">—</span>
             </div>
@@ -688,7 +688,7 @@
         </div>
 
         <div class="card">
-          <h3 class="card-title">Versão do app (<span id="appVersionBadge">v6</span>)</h3>
+          <h3 class="card-title">Versão do app (<span id="appVersionBadge">v7</span>)</h3>
           <p class="card-desc">Se o celular ainda estiver exibindo uma versão antiga em cache, toque abaixo para baixar a versão mais recente sem apagar os leitos salvos.</p>
           <button type="button" class="btn btn-secondary btn-sm" id="btnForceAppRefresh">Atualizar app agora</button>
         </div>
@@ -786,12 +786,12 @@
   <script src="./vendor/tesseract.min.js"></script>
 
   <!-- App modules -->
-  <script src="./js/labs.js?v=6"></script>
-  <script src="./js/parser.js?v=6"></script>
-  <script src="./js/storage.js?v=6"></script>
-  <script src="./js/ocr.js?v=6"></script>
-  <script src="./js/charts.js?v=6"></script>
-  <script src="./js/summary.js?v=6"></script>
-  <script src="./js/app.js?v=6"></script>
+  <script src="./js/labs.js?v=7"></script>
+  <script src="./js/parser.js?v=7"></script>
+  <script src="./js/storage.js?v=7"></script>
+  <script src="./js/ocr.js?v=7"></script>
+  <script src="./js/charts.js?v=7"></script>
+  <script src="./js/summary.js?v=7"></script>
+  <script src="./js/app.js?v=7"></script>
 </body>
 </html>

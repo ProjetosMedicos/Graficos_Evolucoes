@@ -8,7 +8,7 @@
   var Charts = root.SinaisVitais.Charts;
   var Summary = root.SinaisVitais.Summary;
 
-  var APP_VERSION = 'v6';
+  var APP_VERSION = 'v7';
   var state = Storage.loadState();
   var currentTab = 'registrar';
   var currentEntryMode = 'text';
@@ -146,11 +146,9 @@
   function updateOnlineLabel() {
     var lbl = $('localStatusLabel');
     if (lbl) {
-      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-        lbl.textContent = 'Offline · dados salvos localmente · ' + APP_VERSION;
-      } else {
-        lbl.textContent = '100% local · sem nomes · ' + APP_VERSION;
-      }
+      var isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+      lbl.hidden = !isOffline;
+      lbl.textContent = 'Offline';
     }
     var verBadge = $('appVersionBadge');
     if (verBadge) verBadge.textContent = APP_VERSION;
@@ -482,28 +480,29 @@
         var isDaily = vInfo.mode === 'daily';
         if ($('tempChartSub')) {
           $('tempChartSub').textContent = isDaily
-            ? 'Status térmico diário e pico febril (≥ 37,8 °C)'
-            : 'Linha vermelha pontilhada em 37,8 °C (febre)';
+            ? 'Status diário · febre ≥ 37,8 °C'
+            : 'Febre ≥ 37,8 °C';
         }
         if ($('paChartSub')) {
           $('paChartSub').textContent = isDaily
-            ? 'Faixas diárias Máx–Mín: PAS (azul) e PAD (índigo)'
-            : 'PAS (azul) e PAD (índigo) com faixa entre curvas';
+            ? 'Máx–Mín · PAS (azul) e PAD (índigo)'
+            : 'PAS (azul) e PAD (índigo)';
         }
         if ($('fcChartSub')) {
           $('fcChartSub').textContent = isDaily
-            ? 'Faixa diária Máx–Mín (pico > 100 bpm em vermelho)'
-            : 'Destaque em vermelho para FC < 60 ou > 100 bpm';
+            ? 'Máx–Mín · alerta > 100 bpm'
+            : 'Alerta < 60 ou > 100 bpm';
         }
         if ($('spo2ChartSub')) {
           $('spo2ChartSub').textContent = isDaily
-            ? 'Faixa diária Máx–Mín (mín < 95% âmbar · < 92% vermelho)'
-            : 'Destaque em âmbar (< 95%) e vermelho (< 92%)';
+            ? 'Máx–Mín · alerta < 95%'
+            : 'Alerta < 95%';
         }
 
         if (vInfo.startDateStr) {
-          var vRange = vInfo.startDateStr === vInfo.endDateStr ? vInfo.startDateStr : (vInfo.startDateStr.slice(0, 5) + '–' + vInfo.endDateStr.slice(0, 5));
-          badgeParts.push('Controles: ' + vRange + ' (' + vInfo.countLabel + ')');
+          var vRange = vInfo.startDateStr === vInfo.endDateStr ? vInfo.startDateStr.slice(0, 5) : (vInfo.startDateStr.slice(0, 5) + '–' + vInfo.endDateStr.slice(0, 5));
+          var vUnit = isDaily ? vInfo.dailyItems.length + 'd' : vInfo.readings.length + ' afer.';
+          badgeParts.push(vRange + ' · ' + vUnit);
         }
       } catch (err) {
         showToast('Erro ao desenhar gráficos de controles: ' + err.message, 'error');
@@ -517,8 +516,12 @@
       try {
         var lInfo = Charts.renderLabCharts(bed.labs || [], period, labCategory, $('labChartsContainer'));
         if (lInfo.count > 0) {
-          var lRange = lInfo.startDateStr === lInfo.endDateStr ? lInfo.startDateStr : (lInfo.startDateStr.slice(0, 5) + '–' + lInfo.endDateStr.slice(0, 5));
-          badgeParts.push('Lab: ' + lRange + ' (' + lInfo.count + (lInfo.count === 1 ? ' dia)' : ' dias)'));
+          if (badgeParts.length > 0) {
+            badgeParts.push(lInfo.count + ' lab');
+          } else {
+            var lRange = lInfo.startDateStr === lInfo.endDateStr ? lInfo.startDateStr.slice(0, 5) : (lInfo.startDateStr.slice(0, 5) + '–' + lInfo.endDateStr.slice(0, 5));
+            badgeParts.push(lRange + ' · ' + lInfo.count + ' lab');
+          }
         }
       } catch (err) {
         showToast('Erro ao desenhar gráficos de exames: ' + err.message, 'error');
@@ -528,7 +531,7 @@
       if ($('labChartsContainer')) $('labChartsContainer').innerHTML = '';
     }
 
-    badge.textContent = badgeParts.length ? badgeParts.join(' · ') : '0 registros no período';
+    badge.textContent = badgeParts.length ? badgeParts.join(' · ') : 'Sem dados no período';
   }
 
   function renderEvolutionView(bed) {
