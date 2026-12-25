@@ -821,6 +821,61 @@ select:focus-visible {
   margin-bottom: 10px;
 }
 
+.gemini-helper {
+  background: rgba(0, 122, 255, 0.06);
+  border: 0.5px solid rgba(0, 122, 255, 0.22);
+  border-radius: 13px;
+  padding: 12px;
+  margin-bottom: 14px;
+}
+
+.gemini-helper-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 5px;
+}
+
+.gemini-helper-badge {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--tint);
+  letter-spacing: 0.01em;
+}
+
+.gemini-helper-desc {
+  margin: 0 0 10px;
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--label-primary);
+}
+
+.gemini-prompt-details {
+  margin-top: 8px;
+}
+
+.gemini-prompt-details summary {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--tint);
+  cursor: pointer;
+  padding: 2px 0;
+}
+
+.gemini-prompt-pre {
+  margin: 6px 0 0;
+  padding: 10px;
+  border-radius: 10px;
+  background: #FFFFFF;
+  border: 0.5px solid var(--separator);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 11.5px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: var(--label-primary);
+}
+
 /* Charts */
 .charts-toolbar {
   display: flex;
