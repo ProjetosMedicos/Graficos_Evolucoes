@@ -1,22 +1,22 @@
 'use strict';
 
-var SHELL_CACHE = 'sinais-vitais-shell-v5';
+var SHELL_CACHE = 'sinais-vitais-shell-v6';
 var OCR_CACHE = 'sinais-vitais-ocr-v1';
 
 var SHELL_ASSETS = [
   './',
   './index.html',
-  './styles.css',
+  './styles.css?v=6',
   './manifest.webmanifest',
   './vendor/chart.umd.min.js',
   './vendor/tesseract.min.js',
-  './js/labs.js',
-  './js/storage.js',
-  './js/parser.js',
-  './js/ocr.js',
-  './js/charts.js',
-  './js/summary.js',
-  './js/app.js',
+  './js/labs.js?v=6',
+  './js/storage.js?v=6',
+  './js/parser.js?v=6',
+  './js/ocr.js?v=6',
+  './js/charts.js?v=6',
+  './js/summary.js?v=6',
+  './js/app.js?v=6',
   './icons/icon.svg',
   './icons/apple-touch-icon-180.png',
   './icons/icon-192.png',
@@ -26,7 +26,14 @@ var SHELL_ASSETS = [
 self.addEventListener('install', function (event) {
   event.waitUntil(
     caches.open(SHELL_CACHE).then(function (cache) {
-      return cache.addAll(SHELL_ASSETS);
+      return Promise.all(
+        SHELL_ASSETS.map(function (asset) {
+          return fetch(new Request(asset, { cache: 'reload' })).then(function (res) {
+            if (!res.ok) throw new Error('HTTP ' + res.status);
+            return cache.put(asset, res);
+          });
+        })
+      );
     }).then(function () {
       return self.skipWaiting();
     })
@@ -114,13 +121,13 @@ self.addEventListener('fetch', function (event) {
 
     event.respondWith(
       caches.open(SHELL_CACHE).then(function (cache) {
-        return fetch(req).then(function (response) {
+        return fetch(new Request(req, { cache: 'no-cache' })).then(function (response) {
           if (response && response.ok) {
             cache.put(req, response.clone());
           }
           return response;
         }).catch(function () {
-          return cache.match(req).then(function (cached) {
+          return cache.match(req, { ignoreSearch: true }).then(function (cached) {
             if (cached) return cached;
             if (req.mode === 'navigate') {
               return cache.match('./index.html');

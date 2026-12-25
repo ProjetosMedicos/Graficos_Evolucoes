@@ -1715,7 +1715,11 @@
   }
 
   function parseEvolutionNote(rawText, options) {
-    var raw = String(rawText || '').trim();
+    var raw = String(rawText || '')
+      .replace(/[\u200B-\u200F\u202A-\u202E\uFEFF]/g, '')
+      .replace(/[\u2028\u2029]/g, '\n')
+      .replace(/\u00A0/g, ' ')
+      .trim();
     if (!raw) {
       return { readings: [], dailyControls: [], labs: [], mode: 'empty' };
     }
@@ -1728,7 +1732,12 @@
       return { readings: jsonRows, dailyControls: [], labs: [], mode: 'hourly' };
     }
 
-    var lines = raw.replace(/\r\n?/g, '\n').split('\n');
+    var prepared = raw
+      .replace(/\r\n?/g, '\n')
+      .replace(/([^\n])\s*(#+\s*(?:CONTROLES?|SINAIS\s*VITAIS|SSVV|LAB(?:ORAT[OÓ]RIO)?|EXAMES?(?:\s*LAB(?:ORATORIAIS)?)?)\b)/gi, '$1\n$2')
+      .replace(/([^\n])\s+(\(\s*(?:20\d{2}-\d{1,2}-\d{1,2}|\d{1,2}\/\d{1,2}(?:\/\d{2,4})?)\s*\)\s*[:\-–—]?)/g, '$1\n$2');
+
+    var lines = prepared.split('\n');
     var section = null; // 'controles' | 'lab' | null
     var sawSectionHeader = false;
     var dailyControlsMap = Object.create(null);
@@ -1737,24 +1746,30 @@
     var labs = [];
     var hourlyLines = [];
 
-    var lineDateOnlyRe = /^\s*(?:[-*•]\s+)?\(?\s*((?:20\d{2}-\d{1,2}-\d{1,2})|(?:\d{1,2}[\/.\-]\d{1,2}(?:[\/.\-]\d{2,4})?))\s*\)?\s*[:\-–—]?\s+(.+)$/;
+    var lineDateOnlyRe = /^\s*(?:[-*•]\s+)?[\[(]?\s*((?:20\d{2}-\d{1,2}-\d{1,2})|(?:\d{1,2}[\/.\-]\d{1,2}(?:[\/.\-]\d{2,4})?))\s*[\])]?\s*(?:[:\-–—]\s*|\s+)(.+)$/;
     var hasTimeAfterDateRe = /^(?:20\d{2}-\d{1,2}-\d{1,2}|\d{1,2}[\/.\-]\d{1,2}[\/.\-]\d{2,4})\s*(?:[Tt]|[àa]s\b|[-—,|])?\s*[0-2]?\d\s*(?:[:;.,]|h)\s*[0-5]\d\b/i;
+    var inlineDateStartRe = /^[\[(]?\s*(?:20\d{2}-\d{1,2}-\d{1,2}|\d{1,2}[\/.\-]\d{1,2})/;
 
     for (var i = 0; i < lines.length; i++) {
       var line = lines[i].trim();
       if (!line) continue;
 
-      // Section headers
+      // Section headers (supports standalone and inline trailing content like "# CONTROLES (11/12): ...")
       var cleanHdr = line.replace(/\*\*|__/g, '').trim();
-      if (/^#+\s*(?:CONTROLES?|SINAIS\s*VITAIS|SSVV)\b/i.test(cleanHdr) || /^(?:CONTROLES?|SINAIS\s*VITAIS|SSVV)\s*:?\s*$/i.test(cleanHdr)) {
+      var ctrlHdrM = cleanHdr.match(/^(#+)?\s*(?:CONTROLES?|SINAIS\s*VITAIS|SSVV)\b\s*:?\s*(.*)$/i);
+      if (ctrlHdrM && (ctrlHdrM[1] || !ctrlHdrM[2] || inlineDateStartRe.test(ctrlHdrM[2]))) {
         section = 'controles';
         sawSectionHeader = true;
-        continue;
-      }
-      if (/^#+\s*(?:LAB(?:ORAT[OÓ]RIO)?|EXAMES?(?:\s*LAB(?:ORATORIAIS)?)?)\b/i.test(cleanHdr) || /^(?:LAB(?:ORAT[OÓ]RIO)?|EXAMES?(?:\s*LAB(?:ORATORIAIS)?)?)\s*:?\s*$/i.test(cleanHdr)) {
-        section = 'lab';
-        sawSectionHeader = true;
-        continue;
+        if (!ctrlHdrM[2]) continue;
+        line = ctrlHdrM[2].trim();
+      } else {
+        var labHdrM = cleanHdr.match(/^(#+)?\s*(?:LAB(?:ORAT[OÓ]RIO)?|EXAMES?(?:\s*LAB(?:ORATORIAIS)?)?)\b\s*:?\s*(.*)$/i);
+        if (labHdrM && (labHdrM[1] || !labHdrM[2] || inlineDateStartRe.test(labHdrM[2]))) {
+          section = 'lab';
+          sawSectionHeader = true;
+          if (!labHdrM[2]) continue;
+          line = labHdrM[2].trim();
+        }
       }
 
       // Check if line starts with a full date + time (hourly vital reading)
