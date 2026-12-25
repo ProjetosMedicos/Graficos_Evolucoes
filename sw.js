@@ -1,6 +1,6 @@
 'use strict';
 
-var SHELL_CACHE = 'sinais-vitais-shell-v4';
+var SHELL_CACHE = 'sinais-vitais-shell-v5';
 var OCR_CACHE = 'sinais-vitais-ocr-v1';
 
 var SHELL_ASSETS = [
@@ -10,6 +10,7 @@ var SHELL_ASSETS = [
   './manifest.webmanifest',
   './vendor/chart.umd.min.js',
   './vendor/tesseract.min.js',
+  './js/labs.js',
   './js/storage.js',
   './js/parser.js',
   './js/ocr.js',
@@ -76,7 +77,6 @@ self.addEventListener('fetch', function (event) {
     return;
   }
 
-  // Runtime cache-first for Tesseract worker/WASM/language assets on jsDelivr
   if (isOcrCdnRequest(url)) {
     event.respondWith(
       caches.open(OCR_CACHE).then(function (cache) {
@@ -95,7 +95,6 @@ self.addEventListener('fetch', function (event) {
   }
 
   if (url.origin === self.location.origin) {
-    // Vendored libs & icons: cache-first
     if (isCacheFirstLocalAsset(url)) {
       event.respondWith(
         caches.open(SHELL_CACHE).then(function (cache) {
@@ -113,7 +112,6 @@ self.addEventListener('fetch', function (event) {
       return;
     }
 
-    // HTML / CSS / JS / manifest: network-first with cache fallback so fixes appear immediately online
     event.respondWith(
       caches.open(SHELL_CACHE).then(function (cache) {
         return fetch(req).then(function (response) {

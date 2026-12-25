@@ -16,25 +16,20 @@ Aplicação web standalone (**HTML, CSS e JavaScript puros**, sem backend e sem 
    - **Backup / Restaurar (JSON)** com validação e modos **Mesclar** ou **Substituir tudo**.
 
 2. **Entrada de Dados**
-   - **Fluxo recomendado (Gemini → Colar Texto):** toque em **Copiar prompt p/ Gemini**, envie a foto/print da tabela no Gemini e cole a resposta no app. O parser aceita automaticamente linhas com `|`, tabelas Markdown, TSV, CSV com `;`, listas com marcadores (`Glicemia:`, `Temp:`, `FC:`, `PA:`, `SpO₂:`, `FR:`), JSON, datas `DD/MM/AAAA` ou ISO (`AAAA-MM-DD`), `às` / `08h30`, `irpm`, `120x80` e texto bruto do prontuário (inclusive "Escanear Texto" nativo do celular), sempre ignorando `P.A.M.`.
-   - **Inserção Manual Rápida:** formulário compacto com atalho **Agora**.
-   - **Foto / OCR local (`Tesseract.js`, opcional):** pré-processamento em `<canvas>` oculto com recorte/rotação e 2 passadas locais.
-   - **Tela de Conferência:** mini-tabela editável em 1 toque antes de salvar, com alertas de faixa, re-extração de texto e status de deduplicação (`Novo`, `Mesclar`, `Duplicado`).
-   - **Deduplicação automática:** compara `DD/MM/AAAA HH:MM`; preenche apenas campos vazios em horários existentes e ignora duplicatas exatas.
+   - **Evolução unificada (`# CONTROLES` + `#LAB`):** cole diretamente os resumos diários com ou sem ano (ex.: `(11/12): AFEBRIL | FC 61-79 BPM | PAS 110-163 MMHG | PAD 60-93 MMHG | SPO2 94-99%` e `(14/12/2026): HB 15,25 HT 44,31 | LEUCO 11660 | PLAQ 374800 | CR 0,7 | ... | HEMOCULTURA Não houve crescimento`). Suporta separação por `/`, `|`, espaço, milhares com ponto (`205.000`), vírgula decimal (`0,0`), inversão `MÁX-MÍN` / `MÍN-MÁX` e virada dez/jan.
+   - **Gemini → Colar Texto:** prompt de 1 toque + suporte a linhas com `|`, Markdown, TSV, CSV `;`, listas com marcadores, JSON e texto bruto do prontuário.
+   - **Inserção Manual Rápida** e **Foto / OCR local (`Tesseract.js`, opcional)**.
+   - **Tela de Conferência:** revisão editável antes de salvar (sinais horários, controles diários e exames), re-extração de texto e deduplicação automática (`Novo`, `Mesclar`, `Duplicado`).
 
 3. **Gráficos Empilhados (`Chart.js`)**
-   - Filtro de período (**3 dias**, **7 dias**, **Tudo**) com eixo X cronológico contínuo compartilhado.
-   - **Temperatura (°C)** com linha pontilhada vermelha em **37,8 °C** (febre).
-   - **Pressão Arterial (mmHg)** com PAS e PAD e preenchimento entre as curvas.
-   - **Frequência Cardíaca (bpm)** e **SpO₂ (%)**.
-   - **Glicemia Capilar (mg/dL)** com destaque visual para `< 70` e `> 140 mg/dL`.
-   - **Exportar PNG:** gera uma imagem única limpa (2×) pronta para salvar ou compartilhar.
+   - Filtro de escopo (**Tudo**, **Controles**, **Exames**) e período (**3 dias**, **7 dias**, **Tudo**).
+   - **Controles:** faixas diárias **Máx–Mín** (ou curvas contínuas horárias) para **FC**, **PAS/PAD** e **SpO₂**, faixa de status **Afebril/Febril** (e linha `37,8 °C` quando houver temperatura numérica) e **Glicemia Capilar** (quando registrada).
+   - **Exames Laboratoriais (`#LAB`):** filtro por categoria (**Todos**, **Hemo/Infec**, **Renal/Elet**, **Hepático/Panc**), faixas de referência e cartões para culturas/exames qualitativos.
+   - **Exportar PNG:** gera imagem única limpa (2×) com controles e/ou exames.
 
 4. **Gerador de Texto para Evolução**
-   - Ordem cronológica crescente (um dia por linha) no formato:
-     `(DD/MM/AAAA): AFEBRIL | EUPNEICA | FC MÁX-MÍN bpm | PAS MÁX-MÍN mmhg | PAD MÁX-MÍN mmhg | SPO2 MÁX-MÍN %`
-   - Seletor `EUPNEICA` / `EUPNEICO`, interruptor para **Incluir Glicemia no resumo** (com `*` fora de `70–140 mg/dL`) e opção configurável para FR ausente.
-   - Cópia em 1 toque (dia selecionado ou todos os dias).
+   - Gera **Controles** (ordem cronológica crescente, `MÁX-MÍN`), **Exames (`#LAB`)** padronizados ou **Tudo** combinado, com cópia em 1 toque.
+   - Seletor `EUPNEICA` / `EUPNEICO`, interruptor para **Incluir Glicemia no resumo** (`*` fora de `70–140 mg/dL`) e opção configurável para FR ausente.
 
 ## Publicação no GitHub Pages
 

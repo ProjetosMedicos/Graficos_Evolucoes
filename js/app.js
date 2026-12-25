@@ -3,6 +3,7 @@
 
   var Storage = root.SinaisVitais.Storage;
   var Parser = root.SinaisVitais.Parser;
+  var Labs = root.SinaisVitais.Labs;
   var OCR = root.SinaisVitais.OCR;
   var Charts = root.SinaisVitais.Charts;
   var Summary = root.SinaisVitais.Summary;
@@ -12,6 +13,7 @@
   var currentEntryMode = 'text';
   var currentOcrLang = 'por';
   var currentOcrMode = 'auto';
+  var currentRecScope = 'controles';
   var selectedEvolutionDay = 'all';
   var toastTimer = null;
 
@@ -38,20 +40,12 @@
   };
 
   // Modal working state
-  var reviewState = { rows: [], previewDataUrl: null, meta: null, reconstructedText: '' };
+  var reviewState = { rows: [], controls: [], labs: [], previewDataUrl: null, meta: null, reconstructedText: '' };
   var editingBedId = null;
   var bedFormGenero = 'F';
   var editingReadingOrigDt = null;
   var validatedBackup = null;
   var lastExportedPng = null;
-
-  var SAMPLE_RAW_TEXT = [
-    '20/12/2026 06:15 | 64 | 36.7 | 74 | 112/70 | 96 | 16',
-    '20/12/2026 12:30 | 148 | 38.2 | 98 | 132/84 | 94 | 22',
-    '21/12/2026 07:00 | 95 | 36.5 | 69 | 118/74 | 97 | 16',
-    '21/12/2026 14:20 | 140 | 36.9 | 81 | 126/80 | 98 | 18',
-    '22/12/2026 08:30 | 102 | 36.6 | 75 | 110/70 | 98 | -'
-  ].join('\n');
 
   function $(id) {
     return document.getElementById(id);
@@ -209,6 +203,94 @@
     }
   }
 
+  function formatRangeStr(minVal, maxVal, unit) {
+    if ((minVal === null || minVal === undefined) && (maxVal === null || maxVal === undefined)) return '';
+    var lo = minVal !== null && minVal !== undefined ? Number(minVal) : Number(maxVal);
+    var hi = maxVal !== null && maxVal !== undefined ? Number(maxVal) : Number(minVal);
+    if (lo > hi) { var tmp = lo; lo = hi; hi = tmp; }
+    var txt = lo === hi ? Parser.formatIntOrNum(hi) : (Parser.formatIntOrNum(hi) + '–' + Parser.formatIntOrNum(lo));
+    return unit ? (txt + ' ' + unit) : txt;
+  }
+
+  function bedCountsText(bed) {
+    var rCount = (bed && bed.readings ? bed.readings.length : 0);
+    var cCount = (bed && bed.dailyControls ? bed.dailyControls.length : 0);
+    var lCount = (bed && bed.labs ? bed.labs.length : 0);
+    var parts = [];
+    if (cCount > 0) parts.push(cCount + (cCount === 1 ? ' controle' : ' controles'));
+    if (lCount > 0) parts.push(lCount + (lCount === 1 ? ' exame' : ' exames'));
+    if (rCount > 0) parts.push(rCount + (rCount === 1 ? ' aferição' : ' aferições'));
+    return parts.length ? parts.join(' · ') : 'Nenhum registro';
+  }
+
+  function bedTotalCount(bed) {
+    if (!bed) return 0;
+    return (bed.readings ? bed.readings.length : 0) +
+      (bed.dailyControls ? bed.dailyControls.length : 0) +
+      (bed.labs ? bed.labs.length : 0);
+  }
+
+  function getLatestDateLabel(bed) {
+    var bestTs = -1;
+    var bestLabel = '';
+    if (bed.readings) {
+      bed.readings.forEach(function (r) {
+        if (Number.isFinite(r.ts) && r.ts > bestTs) {
+          bestTs = r.ts;
+          bestLabel = r.datetime;
+        }
+      });
+    }
+    if (bed.dailyControls) {
+      bed.dailyControls.forEach(function (c) {
+        if (Number.isFinite(c.ts) && c.ts > bestTs) {
+          bestTs = c.ts;
+          bestLabel = c.date;
+        }
+      });
+    }
+    if (bed.labs) {
+      bed.labs.forEach(function (l) {
+        if (Number.isFinite(l.ts) && l.ts > bestTs) {
+          bestTs = l.ts;
+          bestLabel = l.date;
+        }
+      });
+    }
+    return bestLabel;
+  }
+
+  function renderLabChipsHtml(lab) {
+    var chips = [];
+    var vals = (lab && lab.values) || {};
+    var codes = Labs.sortLabCodes(Object.keys(vals));
+    for (var i = 0; i < codes.length; i++) {
+      var code = codes[i];
+      var v = vals[code];
+      if (v === null || v === undefined || !Number.isFinite(Number(v))) continue;
+      var flag = Labs.isLabOutOfRef(code, v);
+      var cls = flag === 'high' ? ' alert-red' : (flag === 'low' ? ' alert-orange' : '');
+      var arrow = flag === 'high' ? ' ↑' : (flag === 'low' ? ' ↓' : '');
+      chips.push(
+        '<span class="vchip tabular' + cls + '">' +
+        escapeHtml(code + ' ' + Labs.formatLabValue(code, v) + arrow) +
+        '</span>'
+      );
+    }
+    if (lab && Array.isArray(lab.notes)) {
+      for (var n = 0; n < lab.notes.length; n++) {
+        var nt = lab.notes[n];
+        if (!nt || !nt.label || !nt.text) continue;
+        chips.push(
+          '<span class="vchip ok-green">' +
+          escapeHtml(nt.label + ': ' + nt.text) +
+          '</span>'
+        );
+      }
+    }
+    return chips.join('');
+  }
+
   function renderActiveBedBanner() {
     var bed = Storage.getActiveBed(state);
     var banner = $('activeBedCard');
@@ -236,16 +318,15 @@
       tagEl.hidden = true;
     }
 
-    var count = bed.readings.length;
-    if (count === 0) {
-      $('activeBedSub').textContent = 'Nenhum sinal vital registrado';
+    var total = bedTotalCount(bed);
+    if (total === 0) {
+      $('activeBedSub').textContent = 'Nenhum registro salvo';
       badge.hidden = true;
       $('demoHelperCard').hidden = false;
     } else {
-      var latest = bed.readings[bed.readings.length - 1];
-      $('activeBedSub').textContent =
-        count + (count === 1 ? ' aferição' : ' aferições') + ' · última em ' + latest.datetime;
-      badge.textContent = String(count);
+      var latestLabel = getLatestDateLabel(bed);
+      $('activeBedSub').textContent = bedCountsText(bed) + (latestLabel ? ' · último em ' + latestLabel : '');
+      badge.textContent = String(total);
       badge.hidden = false;
       $('demoHelperCard').hidden = true;
     }
@@ -301,81 +382,180 @@
     });
   }
 
-  function renderChartsView(bed) {
-    var period = (bed.prefs && bed.prefs.periodoGrafico) || 'all';
-    var pBtns = document.querySelectorAll('[data-chart-period]');
-    for (var i = 0; i < pBtns.length; i++) {
-      pBtns[i].classList.toggle('active', pBtns[i].getAttribute('data-chart-period') === period);
+  function renderTempStatusStrip(dailyItems) {
+    var strip = $('tempStatusStrip');
+    if (!strip) return;
+    var items = (dailyItems || []).filter(function (d) { return d && d.tempStatus !== null; });
+    if (items.length === 0) {
+      strip.hidden = true;
+      strip.innerHTML = '';
+      return;
     }
+    strip.hidden = false;
+    strip.innerHTML = items.map(function (d) {
+      var isFeb = d.tempStatus === 'febril';
+      var lbl = d.date.slice(0, 5) + ' ' + (isFeb ? (d.tempPeak !== null ? 'Febril ' + Parser.formatTempPt(d.tempPeak) + '°C' : 'Febril') : 'Afebril');
+      return '<span class="temp-day-pill tabular ' + (isFeb ? 'febril' : 'afebril') + '">' + escapeHtml(lbl) + '</span>';
+    }).join('');
+  }
+
+  function renderChartsView(bed) {
+    var prefs = bed.prefs || Storage.defaultPrefs();
+    var period = prefs.periodoGrafico || 'all';
+    var scope = prefs.chartScope || 'all';
+    var labCategory = prefs.labCategory || 'all';
+
+    document.querySelectorAll('[data-chart-scope]').forEach(function (b) {
+      b.classList.toggle('active', b.getAttribute('data-chart-scope') === scope);
+    });
+    document.querySelectorAll('[data-chart-period]').forEach(function (b) {
+      b.classList.toggle('active', b.getAttribute('data-chart-period') === period);
+    });
+    document.querySelectorAll('[data-lab-cat]').forEach(function (b) {
+      b.classList.toggle('active', b.getAttribute('data-lab-cat') === labCategory);
+    });
 
     var empty = $('chartsEmptyState');
-    var stack = $('chartsStack');
+    var vitalsSec = $('vitalsChartsSection');
+    var vitalsLbl = $('vitalsSectionLabel');
+    var labsSec = $('labsChartsSection');
     var exportBtn = $('btnExportPng');
     var badge = $('chartPeriodBadge');
 
-    if (!bed.readings || bed.readings.length === 0) {
+    var hasVitals = (bed.readings && bed.readings.length > 0) || (bed.dailyControls && bed.dailyControls.length > 0);
+    var hasLabs = bed.labs && bed.labs.length > 0;
+    var showVitals = (scope === 'all' || scope === 'vitals') && hasVitals;
+    var showLabs = (scope === 'all' || scope === 'labs') && hasLabs;
+
+    if (!showVitals && !showLabs) {
       empty.hidden = false;
-      stack.hidden = true;
+      vitalsSec.hidden = true;
+      labsSec.hidden = true;
       exportBtn.disabled = true;
-      badge.textContent = 'Sem registros';
+      badge.textContent = scope === 'labs' ? 'Sem exames (#LAB)' : (scope === 'vitals' ? 'Sem controles' : 'Sem registros');
       Charts.destroyCharts();
+      renderTempStatusStrip([]);
       return;
     }
 
     empty.hidden = true;
-    stack.hidden = false;
+    vitalsSec.hidden = !showVitals;
+    vitalsLbl.hidden = !(showVitals && showLabs);
+    labsSec.hidden = !showLabs;
     exportBtn.disabled = false;
 
-    var canvasMap = {
-      temp: $('chartTemp'),
-      pa: $('chartPa'),
-      fc: $('chartFc'),
-      spo2: $('chartSpo2'),
-      glicemia: $('chartGlicemia')
-    };
+    var badgeParts = [];
 
-    var statIds = {
-      temp: 'statTemp',
-      pa: 'statPa',
-      fc: 'statFc',
-      spo2: 'statSpo2',
-      glicemia: 'statGlicemia'
-    };
-
-    var statMap = {};
-    Object.keys(statIds).forEach(function (key) {
-      statMap[key] = function (stat) {
-        var el = $(statIds[key]);
-        if (!el) return;
-        el.textContent = stat.text;
-        el.classList.toggle('alert', Boolean(stat.alert));
+    if (showVitals) {
+      var canvasMap = {
+        temp: $('chartTemp'),
+        pa: $('chartPa'),
+        fc: $('chartFc'),
+        spo2: $('chartSpo2'),
+        glicemia: $('chartGlicemia')
       };
-    });
+      var statIds = {
+        temp: 'statTemp',
+        pa: 'statPa',
+        fc: 'statFc',
+        spo2: 'statSpo2',
+        glicemia: 'statGlicemia'
+      };
+      var statMap = {};
+      Object.keys(statIds).forEach(function (key) {
+        statMap[key] = function (stat) {
+          var el = $(statIds[key]);
+          if (!el) return;
+          el.textContent = stat.text;
+          el.classList.toggle('alert', Boolean(stat.alert));
+        };
+      });
 
-    try {
-      var info = Charts.renderCharts(bed.readings, period, canvasMap, statMap);
-      if (info.readings.length === 0) {
-        badge.textContent = '0 aferições no período';
-      } else if (info.startDateStr === info.endDateStr) {
-        badge.textContent = info.startDateStr + ' · ' + info.readings.length + ' afer.';
-      } else {
-        badge.textContent = info.startDateStr + ' a ' + info.endDateStr + ' · ' + info.readings.length + ' afer.';
+      try {
+        var vInfo = Charts.renderVitalCharts(bed, period, canvasMap, statMap, {
+          onTempStatusStrip: renderTempStatusStrip
+        });
+        var isDaily = vInfo.mode === 'daily';
+        if ($('tempChartSub')) {
+          $('tempChartSub').textContent = isDaily
+            ? 'Status térmico diário e pico febril (≥ 37,8 °C)'
+            : 'Linha vermelha pontilhada em 37,8 °C (febre)';
+        }
+        if ($('paChartSub')) {
+          $('paChartSub').textContent = isDaily
+            ? 'Faixas diárias Máx–Mín: PAS (azul) e PAD (índigo)'
+            : 'PAS (azul) e PAD (índigo) com faixa entre curvas';
+        }
+        if ($('fcChartSub')) {
+          $('fcChartSub').textContent = isDaily
+            ? 'Faixa diária Máx–Mín (pico > 100 bpm em vermelho)'
+            : 'Destaque em vermelho para FC < 60 ou > 100 bpm';
+        }
+        if ($('spo2ChartSub')) {
+          $('spo2ChartSub').textContent = isDaily
+            ? 'Faixa diária Máx–Mín (mín < 95% âmbar · < 92% vermelho)'
+            : 'Destaque em âmbar (< 95%) e vermelho (< 92%)';
+        }
+
+        if (vInfo.startDateStr) {
+          var vRange = vInfo.startDateStr === vInfo.endDateStr ? vInfo.startDateStr : (vInfo.startDateStr.slice(0, 5) + '–' + vInfo.endDateStr.slice(0, 5));
+          badgeParts.push('Controles: ' + vRange + ' (' + vInfo.countLabel + ')');
+        }
+      } catch (err) {
+        showToast('Erro ao desenhar gráficos de controles: ' + err.message, 'error');
       }
-    } catch (err) {
-      showToast('Erro ao desenhar gráficos: ' + err.message, 'error');
+    } else {
+      Charts.destroyVitalCharts();
+      renderTempStatusStrip([]);
     }
+
+    if (showLabs) {
+      try {
+        var lInfo = Charts.renderLabCharts(bed.labs || [], period, labCategory, $('labChartsContainer'));
+        if (lInfo.count > 0) {
+          var lRange = lInfo.startDateStr === lInfo.endDateStr ? lInfo.startDateStr : (lInfo.startDateStr.slice(0, 5) + '–' + lInfo.endDateStr.slice(0, 5));
+          badgeParts.push('Lab: ' + lRange + ' (' + lInfo.count + (lInfo.count === 1 ? ' dia)' : ' dias)'));
+        }
+      } catch (err) {
+        showToast('Erro ao desenhar gráficos de exames: ' + err.message, 'error');
+      }
+    } else {
+      Charts.destroyLabCharts();
+      if ($('labChartsContainer')) $('labChartsContainer').innerHTML = '';
+    }
+
+    badge.textContent = badgeParts.length ? badgeParts.join(' · ') : '0 registros no período';
   }
 
   function renderEvolutionView(bed) {
     var prefs = bed.prefs || Storage.defaultPrefs();
+    var scope = prefs.evolucaoScope || 'all';
+
+    document.querySelectorAll('[data-ev-scope]').forEach(function (b) {
+      b.classList.toggle('active', b.getAttribute('data-ev-scope') === scope);
+    });
+    if ($('evolutionControlsOptionsCard')) {
+      $('evolutionControlsOptionsCard').hidden = (scope === 'lab');
+    }
+
     $('btnGeneroF').classList.toggle('active', prefs.genero !== 'M');
     $('btnGeneroM').classList.toggle('active', prefs.genero === 'M');
     $('toggleIncluirHgt').checked = Boolean(prefs.incluirHgt);
     $('toggleFrAusente').checked = typeof prefs.frAusenteEupneico === 'boolean' ? prefs.frAusenteEupneico : true;
 
+    var ev = Summary.generateUnifiedEvolution(bed, {
+      genero: prefs.genero,
+      incluirHgt: prefs.incluirHgt,
+      frAusenteEupneico: prefs.frAusenteEupneico
+    });
+
+    var hasData = scope === 'controles'
+      ? ev.controles.days.length > 0
+      : (scope === 'lab' ? ev.labs.days.length > 0 : Boolean(ev.combinedText));
+
     var empty = $('evolutionEmptyState');
     var content = $('evolutionContent');
-    if (!bed.readings || bed.readings.length === 0) {
+    if (!hasData) {
       empty.hidden = false;
       content.hidden = true;
       return;
@@ -384,58 +564,123 @@
     empty.hidden = true;
     content.hidden = false;
 
-    var ev = Summary.generateEvolution(bed.readings, {
-      genero: prefs.genero,
-      incluirHgt: prefs.incluirHgt,
-      frAusenteEupneico: prefs.frAusenteEupneico
-    });
+    var pillsEl = $('evolutionDayPills');
+    var listEl = $('evolutionDailyList');
+    var previewEl = $('evolutionPreviewText');
+    var copyAllRow = $('copyAllRow');
+    var subtitleEl = $('evolutionSubtitle');
+    var dailyLabelEl = $('evolutionDailyLabel');
 
-    if (selectedEvolutionDay !== 'all') {
-      var exists = ev.days.some(function (d) { return d.dateStr === selectedEvolutionDay; });
-      if (!exists) selectedEvolutionDay = 'all';
+    if (scope === 'all') {
+      pillsEl.innerHTML = '';
+      pillsEl.hidden = true;
+      copyAllRow.hidden = true;
+      if (subtitleEl) subtitleEl.innerHTML = 'Blocos padronizados em ordem cronológica (<strong># CONTROLES</strong> e <strong>#LAB</strong>).';
+      if (dailyLabelEl) dailyLabelEl.textContent = 'Cópia rápida por dia / bloco';
+      previewEl.textContent = ev.combinedText;
+      previewEl.setAttribute('data-copy-text', ev.combinedText);
+      $('btnCopySummaryLabel').textContent = 'Copiar tudo';
+
+      var combinedItems = [];
+      ev.controles.days.forEach(function (d) {
+        combinedItems.push({ key: 'c_' + d.dateStr, label: 'CONTROLE ' + d.dateStr, text: d.text });
+      });
+      ev.labs.days.forEach(function (d) {
+        combinedItems.push({ key: 'l_' + d.dateStr, label: 'LAB ' + d.dateStr, text: d.text });
+      });
+
+      var cHtml = '';
+      if (ev.controles.fullText) {
+        cHtml +=
+          '<div class="evolution-day-card">' +
+          '<div class="evolution-day-text"><strong># CONTROLES</strong> (' + ev.controles.days.length + (ev.controles.days.length === 1 ? ' dia)' : ' dias)') + '</div>' +
+          '<button type="button" class="copy-mini-btn" data-copy-block="controles">Copiar bloco</button>' +
+          '</div>';
+      }
+      if (ev.labs.fullText) {
+        cHtml +=
+          '<div class="evolution-day-card">' +
+          '<div class="evolution-day-text"><strong>#LAB</strong> (' + ev.labs.days.length + (ev.labs.days.length === 1 ? ' dia)' : ' dias)') + '</div>' +
+          '<button type="button" class="copy-mini-btn" data-copy-block="lab">Copiar bloco</button>' +
+          '</div>';
+      }
+      for (var ci = 0; ci < combinedItems.length; ci++) {
+        cHtml +=
+          '<div class="evolution-day-card">' +
+          '<div class="evolution-day-text">' + escapeHtml(combinedItems[ci].text) + '</div>' +
+          '<button type="button" class="copy-mini-btn" data-copy-item="' + escapeHtml(combinedItems[ci].key) + '">Copiar</button>' +
+          '</div>';
+      }
+      listEl.innerHTML = cHtml;
+
+      listEl.querySelectorAll('[data-copy-block]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          var blk = this.getAttribute('data-copy-block');
+          if (blk === 'controles') copyTextToClipboard('# CONTROLES\n' + ev.controles.fullText, 'Bloco # CONTROLES copiado!');
+          if (blk === 'lab') copyTextToClipboard('#LAB\n' + ev.labs.fullText, 'Bloco #LAB copiado!');
+        });
+      });
+      listEl.querySelectorAll('[data-copy-item]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          var key = this.getAttribute('data-copy-item');
+          var found = combinedItems.find(function (x) { return x.key === key; });
+          if (found) copyTextToClipboard(found.text, found.label + ' copiado!');
+        });
+      });
+      return;
+    }
+
+    var sectionData = scope === 'lab' ? ev.labs : ev.controles;
+    var days = sectionData.days;
+    pillsEl.hidden = false;
+    if (subtitleEl) {
+      subtitleEl.innerHTML = scope === 'lab'
+        ? 'Exames em ordem cronológica crescente (padrão <strong>#LAB</strong>).'
+        : 'Ordem cronológica crescente (intervalos sempre <strong>MÁX-MÍN</strong>).';
+    }
+    if (dailyLabelEl) dailyLabelEl.textContent = 'Cópia rápida por dia';
+
+    if (selectedEvolutionDay !== 'all' && !days.some(function (d) { return d.dateStr === selectedEvolutionDay; })) {
+      selectedEvolutionDay = 'all';
     }
 
     var pillsHtml =
       '<button type="button" class="day-pill' + (selectedEvolutionDay === 'all' ? ' active' : '') + '" data-ev-day="all">' +
-      'Todos (' + ev.days.length + ')' +
+      'Todos (' + days.length + ')' +
       '</button>';
-    for (var i = 0; i < ev.days.length; i++) {
-      var d = ev.days[i];
+    for (var i = 0; i < days.length; i++) {
+      var d = days[i];
       pillsHtml +=
         '<button type="button" class="day-pill tabular' + (selectedEvolutionDay === d.dateStr ? ' active' : '') + '" data-ev-day="' + escapeHtml(d.dateStr) + '">' +
         escapeHtml(d.dateStr.slice(0, 5)) +
         '</button>';
     }
-    var pillsEl = $('evolutionDayPills');
     pillsEl.innerHTML = pillsHtml;
-    var pButtons = pillsEl.querySelectorAll('[data-ev-day]');
-    for (var p = 0; p < pButtons.length; p++) {
-      pButtons[p].addEventListener('click', function () {
+    pillsEl.querySelectorAll('[data-ev-day]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
         selectedEvolutionDay = this.getAttribute('data-ev-day') || 'all';
         renderEvolutionView(bed);
       });
-    }
+    });
 
-    var previewText = ev.fullText;
+    var previewText = sectionData.fullText;
     if (selectedEvolutionDay !== 'all') {
-      var dayObj = ev.days.find(function (x) { return x.dateStr === selectedEvolutionDay; });
+      var dayObj = days.find(function (x) { return x.dateStr === selectedEvolutionDay; });
       previewText = dayObj ? dayObj.text : '';
       $('btnCopySummaryLabel').textContent = 'Copiar dia ' + selectedEvolutionDay;
-      $('copyAllRow').hidden = false;
+      copyAllRow.hidden = false;
     } else {
-      $('btnCopySummaryLabel').textContent = 'Copiar resumo (' + ev.days.length + (ev.days.length === 1 ? ' dia)' : ' dias)');
-      $('copyAllRow').hidden = true;
+      $('btnCopySummaryLabel').textContent = 'Copiar resumo (' + days.length + (days.length === 1 ? ' dia)' : ' dias)');
+      copyAllRow.hidden = true;
     }
 
-    $('evolutionPreviewText').textContent = previewText;
-    $('evolutionPreviewText').setAttribute('data-copy-text', previewText);
-    $('btnCopyAllDays').setAttribute('data-copy-text', ev.fullText);
+    previewEl.textContent = previewText;
+    previewEl.setAttribute('data-copy-text', previewText);
+    $('btnCopyAllDays').setAttribute('data-copy-text', sectionData.fullText);
 
-    // Quick copy list per day
-    var listEl = $('evolutionDailyList');
     var listHtml = '';
-    for (var k = 0; k < ev.days.length; k++) {
-      var item = ev.days[k];
+    for (var k = 0; k < days.length; k++) {
+      var item = days[k];
       listHtml +=
         '<div class="evolution-day-card">' +
         '<div class="evolution-day-text">' + escapeHtml(item.text) + '</div>' +
@@ -443,95 +688,207 @@
         '</div>';
     }
     listEl.innerHTML = listHtml;
-    var copyBtns = listEl.querySelectorAll('[data-copy-line]');
-    for (var c = 0; c < copyBtns.length; c++) {
-      copyBtns[c].addEventListener('click', function () {
+    listEl.querySelectorAll('[data-copy-line]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
         var dtKey = this.getAttribute('data-copy-line');
-        var target = ev.days.find(function (x) { return x.dateStr === dtKey; });
-        if (target) copyTextToClipboard(target.text, 'Evolução de ' + dtKey + ' copiada!');
+        var target = days.find(function (x) { return x.dateStr === dtKey; });
+        if (target) copyTextToClipboard(target.text, (scope === 'lab' ? 'Exames de ' : 'Evolução de ') + dtKey + ' copiados!');
       });
-    }
+    });
   }
 
   function renderRecordsView(bed) {
+    document.querySelectorAll('[data-rec-scope]').forEach(function (b) {
+      b.classList.toggle('active', b.getAttribute('data-rec-scope') === currentRecScope);
+    });
+
     var empty = $('recordsEmptyState');
+    var emptyTitle = $('recordsEmptyTitle');
+    var emptyDesc = $('recordsEmptyDesc');
     var container = $('recordsContainer');
-    if (!bed.readings || bed.readings.length === 0) {
+
+    if (currentRecScope === 'labs') {
+      var labs = (bed.labs || []).slice().sort(function (a, b) { return b.ts - a.ts; });
+      if (labs.length === 0) {
+        empty.hidden = false;
+        if (emptyTitle) emptyTitle.textContent = 'Nenhum exame (#LAB) neste leito';
+        if (emptyDesc) emptyDesc.textContent = 'Cole o bloco #LAB na aba Registrar para acompanhar os resultados aqui.';
+        container.innerHTML = '';
+        return;
+      }
+      empty.hidden = true;
+      var lh = '';
+      for (var li = 0; li < labs.length; li++) {
+        var lab = labs[li];
+        var cnt = Object.keys(lab.values || {}).length + (Array.isArray(lab.notes) ? lab.notes.length : 0);
+        lh +=
+          '<div class="card" style="padding:12px 14px;margin-bottom:10px;">' +
+          '<div class="record-top" style="margin-bottom:8px;">' +
+          '<span class="record-time tabular">' + escapeHtml(lab.date) + ' · <span style="font-weight:500;font-size:12.5px;color:var(--label-secondary);">' + cnt + (cnt === 1 ? ' item' : ' itens') + '</span></span>' +
+          '<button type="button" class="chip-btn danger" data-del-lab="' + escapeHtml(lab.date) + '">Excluir</button>' +
+          '</div>' +
+          '<div class="lab-chip-grid">' + renderLabChipsHtml(lab) + '</div>' +
+          '</div>';
+      }
+      container.innerHTML = lh;
+      container.querySelectorAll('[data-del-lab]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          var dt = this.getAttribute('data-del-lab');
+          if (confirm('Excluir os exames de ' + dt + '?')) {
+            Storage.deleteLabEntry(state, bed.id, dt);
+            showToast('Exames de ' + dt + ' excluídos.', 'success');
+            renderAll();
+          }
+        });
+      });
+      return;
+    }
+
+    var dcs = (bed.dailyControls || []).slice().sort(function (a, b) { return b.ts - a.ts; });
+    var readings = (bed.readings || []).slice().sort(function (a, b) { return b.ts - a.ts; });
+
+    if (dcs.length === 0 && readings.length === 0) {
       empty.hidden = false;
+      if (emptyTitle) emptyTitle.textContent = 'Nenhum controle neste leito';
+      if (emptyDesc) emptyDesc.textContent = 'Os controles diários e aferições horárias aparecerão aqui agrupados por data.';
       container.innerHTML = '';
       return;
     }
 
     empty.hidden = true;
-    // Group newest day first, newest reading first inside day
-    var groups = Object.create(null);
-    var dayOrder = [];
-    var desc = bed.readings.slice().sort(function (a, b) { return b.ts - a.ts; });
-
-    for (var i = 0; i < desc.length; i++) {
-      var r = desc[i];
-      var dKey = Parser.dateKeyFromDatetime(r.datetime);
-      if (!groups[dKey]) {
-        groups[dKey] = [];
-        dayOrder.push(dKey);
-      }
-      groups[dKey].push(r);
-    }
-
     var html = '';
-    for (var g = 0; g < dayOrder.length; g++) {
-      var dk = dayOrder[g];
-      var rows = groups[dk];
-      html += '<p class="section-label tabular">' + escapeHtml(dk) + ' · ' + rows.length + (rows.length === 1 ? ' aferição' : ' aferições') + '</p>';
+
+    if (dcs.length > 0) {
+      html += '<p class="section-label">Controles diários (' + dcs.length + ')</p>';
       html += '<div class="card card-flush">';
-      for (var j = 0; j < rows.length; j++) {
-        var row = rows[j];
-        var time = Parser.timePartFromDatetime(row.datetime);
-        var chips = [];
-        if (row.temp !== null) {
-          var tCls = row.temp >= 37.8 ? ' alert-red' : '';
-          chips.push('<span class="vchip tabular' + tCls + '">T ' + escapeHtml(Parser.formatTempPt(row.temp)) + ' °C</span>');
+      for (var c = 0; c < dcs.length; c++) {
+        var dc = dcs[c];
+        var dChips = [];
+        if (dc.tempStatus === 'febril') {
+          var peakTxt = dc.tempPeak !== null ? 'Febril (' + Parser.formatTempPt(dc.tempPeak) + ' °C)' : 'Febril';
+          dChips.push('<span class="vchip tabular alert-red">' + escapeHtml(peakTxt) + '</span>');
+        } else if (dc.tempStatus === 'afebril') {
+          dChips.push('<span class="vchip ok-green">Afebril</span>');
+        } else if (dc.tempPeak !== null) {
+          dChips.push('<span class="vchip tabular">T pico ' + escapeHtml(Parser.formatTempPt(dc.tempPeak)) + ' °C</span>');
         }
-        if (row.pas !== null || row.pad !== null) {
-          var paTxt = (row.pas !== null ? Parser.formatIntOrNum(row.pas) : '-') + '/' + (row.pad !== null ? Parser.formatIntOrNum(row.pad) : '-');
-          chips.push('<span class="vchip tabular">PA ' + escapeHtml(paTxt) + '</span>');
+        if (dc.frStatus === 'taquipneica') {
+          var frTxt = (dc.frMin !== null || dc.frMax !== null) ? 'Taquipneica (' + formatRangeStr(dc.frMin, dc.frMax, 'rpm') + ')' : 'Taquipneica';
+          dChips.push('<span class="vchip tabular alert-orange">' + escapeHtml(frTxt) + '</span>');
+        } else if (dc.frMin !== null || dc.frMax !== null) {
+          dChips.push('<span class="vchip tabular">FR ' + escapeHtml(formatRangeStr(dc.frMin, dc.frMax, 'rpm')) + '</span>');
+        } else if (dc.frStatus === 'eupneica') {
+          dChips.push('<span class="vchip">Eupneica</span>');
         }
-        if (row.fc !== null) {
-          var fcCls = (row.fc > 100 || row.fc < 60) ? ' alert-orange' : '';
-          chips.push('<span class="vchip tabular' + fcCls + '">FC ' + escapeHtml(Parser.formatIntOrNum(row.fc)) + ' bpm</span>');
+        if (dc.fcMin !== null || dc.fcMax !== null) {
+          var fcAlert = (dc.fcMax !== null && dc.fcMax > 100) || (dc.fcMin !== null && dc.fcMin < 60);
+          dChips.push('<span class="vchip tabular' + (fcAlert ? ' alert-orange' : '') + '">FC ' + escapeHtml(formatRangeStr(dc.fcMin, dc.fcMax, 'bpm')) + '</span>');
         }
-        if (row.spo2 !== null) {
-          var sCls = row.spo2 < 92 ? ' alert-red' : (row.spo2 < 95 ? ' alert-orange' : ' ok-green');
-          chips.push('<span class="vchip tabular' + sCls + '">SpO₂ ' + escapeHtml(Parser.formatIntOrNum(row.spo2)) + '%</span>');
+        if (dc.pasMin !== null || dc.pasMax !== null) {
+          dChips.push('<span class="vchip tabular">PAS ' + escapeHtml(formatRangeStr(dc.pasMin, dc.pasMax, 'mmHg')) + '</span>');
         }
-        if (row.fr !== null) {
-          var frCls = row.fr > 20 ? ' alert-orange' : '';
-          chips.push('<span class="vchip tabular' + frCls + '">FR ' + escapeHtml(Parser.formatIntOrNum(row.fr)) + ' rpm</span>');
+        if (dc.padMin !== null || dc.padMax !== null) {
+          dChips.push('<span class="vchip tabular">PAD ' + escapeHtml(formatRangeStr(dc.padMin, dc.padMax, 'mmHg')) + '</span>');
         }
-        if (row.glicemia !== null) {
-          var gCls = row.glicemia < 70 ? ' alert-red' : (row.glicemia > 140 ? ' alert-orange' : '');
-          chips.push('<span class="vchip tabular' + gCls + '">HGT ' + escapeHtml(Parser.formatIntOrNum(row.glicemia)) + '</span>');
+        if (dc.spo2Min !== null || dc.spo2Max !== null) {
+          var spCls = (dc.spo2Min !== null && dc.spo2Min < 92) ? ' alert-red' : ((dc.spo2Min !== null && dc.spo2Min < 95) ? ' alert-orange' : ' ok-green');
+          dChips.push('<span class="vchip tabular' + spCls + '">SpO₂ ' + escapeHtml(formatRangeStr(dc.spo2Min, dc.spo2Max, '%')) + '</span>');
+        }
+        if (Array.isArray(dc.hgtEntries) && dc.hgtEntries.length > 0) {
+          dc.hgtEntries.forEach(function (he) {
+            var hCls = he.value < 70 ? ' alert-red' : (he.value > 140 ? ' alert-orange' : '');
+            dChips.push('<span class="vchip tabular' + hCls + '">HGT ' + escapeHtml(Parser.formatIntOrNum(he.value) + (he.time ? ' (' + he.time + ')' : '')) + '</span>');
+          });
         }
         html +=
-          '<button type="button" class="record-item" data-edit-dt="' + escapeHtml(row.datetime) + '">' +
+          '<div class="record-item">' +
           '<div class="record-top">' +
-          '<span class="record-time tabular">' + escapeHtml(time) + '</span>' +
-          '<span class="record-edit-hint">Editar</span>' +
+          '<span class="record-time tabular">' + escapeHtml(dc.date) + '</span>' +
+          '<button type="button" class="chip-btn danger" data-del-ctrl="' + escapeHtml(dc.date) + '">Excluir</button>' +
           '</div>' +
-          '<div class="vital-chips">' + chips.join('') + '</div>' +
-          '</button>';
+          '<div class="vital-chips">' + dChips.join('') + '</div>' +
+          '</div>';
       }
       html += '</div>';
     }
+
+    if (readings.length > 0) {
+      var groups = Object.create(null);
+      var dayOrder = [];
+      for (var i = 0; i < readings.length; i++) {
+        var r = readings[i];
+        var dKey = Parser.dateKeyFromDatetime(r.datetime);
+        if (!groups[dKey]) {
+          groups[dKey] = [];
+          dayOrder.push(dKey);
+        }
+        groups[dKey].push(r);
+      }
+
+      for (var g = 0; g < dayOrder.length; g++) {
+        var dk = dayOrder[g];
+        var rows = groups[dk];
+        html += '<p class="section-label tabular">' + escapeHtml(dk) + ' · ' + rows.length + (rows.length === 1 ? ' aferição' : ' aferições') + '</p>';
+        html += '<div class="card card-flush">';
+        for (var j = 0; j < rows.length; j++) {
+          var row = rows[j];
+          var time = Parser.timePartFromDatetime(row.datetime);
+          var chips = [];
+          if (row.temp !== null) {
+            var tCls = row.temp >= 37.8 ? ' alert-red' : '';
+            chips.push('<span class="vchip tabular' + tCls + '">T ' + escapeHtml(Parser.formatTempPt(row.temp)) + ' °C</span>');
+          }
+          if (row.pas !== null || row.pad !== null) {
+            var paTxt = (row.pas !== null ? Parser.formatIntOrNum(row.pas) : '-') + '/' + (row.pad !== null ? Parser.formatIntOrNum(row.pad) : '-');
+            chips.push('<span class="vchip tabular">PA ' + escapeHtml(paTxt) + '</span>');
+          }
+          if (row.fc !== null) {
+            var fcCls = (row.fc > 100 || row.fc < 60) ? ' alert-orange' : '';
+            chips.push('<span class="vchip tabular' + fcCls + '">FC ' + escapeHtml(Parser.formatIntOrNum(row.fc)) + ' bpm</span>');
+          }
+          if (row.spo2 !== null) {
+            var sCls = row.spo2 < 92 ? ' alert-red' : (row.spo2 < 95 ? ' alert-orange' : ' ok-green');
+            chips.push('<span class="vchip tabular' + sCls + '">SpO₂ ' + escapeHtml(Parser.formatIntOrNum(row.spo2)) + '%</span>');
+          }
+          if (row.fr !== null) {
+            var frCls = row.fr > 20 ? ' alert-orange' : '';
+            chips.push('<span class="vchip tabular' + frCls + '">FR ' + escapeHtml(Parser.formatIntOrNum(row.fr)) + ' rpm</span>');
+          }
+          if (row.glicemia !== null) {
+            var gCls = row.glicemia < 70 ? ' alert-red' : (row.glicemia > 140 ? ' alert-orange' : '');
+            chips.push('<span class="vchip tabular' + gCls + '">HGT ' + escapeHtml(Parser.formatIntOrNum(row.glicemia)) + '</span>');
+          }
+          html +=
+            '<button type="button" class="record-item" data-edit-dt="' + escapeHtml(row.datetime) + '">' +
+            '<div class="record-top">' +
+            '<span class="record-time tabular">' + escapeHtml(time) + '</span>' +
+            '<span class="record-edit-hint">Editar</span>' +
+            '</div>' +
+            '<div class="vital-chips">' + chips.join('') + '</div>' +
+            '</button>';
+        }
+        html += '</div>';
+      }
+    }
+
     container.innerHTML = html;
 
-    var items = container.querySelectorAll('[data-edit-dt]');
-    for (var m = 0; m < items.length; m++) {
-      items[m].addEventListener('click', function () {
-        var dt = this.getAttribute('data-edit-dt');
-        openEditReadingModal(dt);
+    container.querySelectorAll('[data-del-ctrl]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        var dt = this.getAttribute('data-del-ctrl');
+        if (confirm('Excluir o controle diário de ' + dt + '?')) {
+          Storage.deleteDailyControl(state, bed.id, dt);
+          showToast('Controle de ' + dt + ' excluído.', 'success');
+          renderAll();
+        }
       });
-    }
+    });
+
+    container.querySelectorAll('[data-edit-dt]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        openEditReadingModal(this.getAttribute('data-edit-dt'));
+      });
+    });
   }
 
   function renderAll() {
@@ -559,6 +916,103 @@
     });
   }
 
+  function formatRangeInput(minVal, maxVal) {
+    if ((minVal === null || minVal === undefined) && (maxVal === null || maxVal === undefined)) return '';
+    var lo = minVal !== null && minVal !== undefined ? Number(minVal) : Number(maxVal);
+    var hi = maxVal !== null && maxVal !== undefined ? Number(maxVal) : Number(minVal);
+    if (lo > hi) { var tmp = lo; lo = hi; hi = tmp; }
+    return lo === hi ? Parser.formatIntOrNum(hi) : (Parser.formatIntOrNum(lo) + '-' + Parser.formatIntOrNum(hi));
+  }
+
+  function formatTempControlInput(dc) {
+    if (!dc) return '';
+    if (dc.tempStatus === 'febril') {
+      return dc.tempPeak !== null && dc.tempPeak !== undefined
+        ? 'FEBRIL (pico ' + Parser.formatTempPt(dc.tempPeak) + ')'
+        : 'FEBRIL';
+    }
+    if (dc.tempPeak !== null && dc.tempPeak !== undefined) {
+      return Parser.formatTempPt(dc.tempPeak);
+    }
+    if (dc.tempMin !== null && dc.tempMax !== null) {
+      return dc.tempMin === dc.tempMax
+        ? Parser.formatTempPt(dc.tempMin)
+        : (Parser.formatTempPt(dc.tempMin) + '-' + Parser.formatTempPt(dc.tempMax));
+    }
+    if (dc.tempStatus === 'afebril') return 'AFEBRIL';
+    return '';
+  }
+
+  function formatFrControlInput(dc) {
+    if (!dc) return '';
+    if (dc.frMin !== null || dc.frMax !== null) return formatRangeInput(dc.frMin, dc.frMax);
+    if (dc.frStatus === 'taquipneica') return 'TAQUIPNEICA';
+    if (dc.frStatus === 'eupneica') return 'EUPNEICA';
+    return '';
+  }
+
+  function controlFromEditable(cRow) {
+    var dateInfo = Parser.parseDateOnly(cRow && cRow.date);
+    if (!dateInfo) return null;
+    var parts = [];
+    var t = String(cRow.temp || '').trim();
+    if (t) parts.push(/afebril|febril|subfebril|hipertermia|temp|tax/i.test(t) ? t : ('TEMP ' + t));
+    var fc = String(cRow.fc || '').trim();
+    if (fc) parts.push('FC ' + fc);
+    var pas = String(cRow.pas || '').trim();
+    if (pas) parts.push('PAS ' + pas);
+    var pad = String(cRow.pad || '').trim();
+    if (pad) parts.push('PAD ' + pad);
+    var spo2 = String(cRow.spo2 || '').trim();
+    if (spo2) parts.push('SPO2 ' + spo2);
+    var fr = String(cRow.fr || '').trim();
+    if (fr) parts.push(/eupneic|taquipneic|^\s*f\.?r/i.test(fr) ? fr : ('FR ' + fr));
+
+    var parsed = parts.length > 0 ? Parser.parseDailyControlLine(parts.join(' | '), dateInfo) : null;
+    if (Array.isArray(cRow.hgtEntries) && cRow.hgtEntries.length > 0) {
+      if (!parsed) {
+        parsed = {
+          date: dateInfo.date, ts: dateInfo.ts,
+          tempStatus: null, tempPeak: null, tempMin: null, tempMax: null,
+          frStatus: null, frMin: null, frMax: null,
+          fcMin: null, fcMax: null, pasMin: null, pasMax: null,
+          padMin: null, padMax: null, spo2Min: null, spo2Max: null,
+          hgtEntries: []
+        };
+      }
+      parsed.hgtEntries = cRow.hgtEntries.slice();
+    }
+    return parsed ? Storage.normalizeDailyControl(parsed) : null;
+  }
+
+  function formatLabBodyForEdit(lab) {
+    var parts = [];
+    var vals = (lab && lab.values) || {};
+    var codes = Labs.sortLabCodes(Object.keys(vals));
+    for (var i = 0; i < codes.length; i++) {
+      var c = codes[i];
+      var v = vals[c];
+      if (v !== null && v !== undefined && Number.isFinite(Number(v))) {
+        parts.push(c + ' ' + Labs.formatLabValue(c, v));
+      }
+    }
+    if (lab && Array.isArray(lab.notes)) {
+      for (var n = 0; n < lab.notes.length; n++) {
+        if (lab.notes[n] && lab.notes[n].label && lab.notes[n].text) {
+          parts.push(lab.notes[n].label + ' ' + lab.notes[n].text);
+        }
+      }
+    }
+    return parts.join(' | ');
+  }
+
+  function labFromEditable(lRow) {
+    var dateInfo = Parser.parseDateOnly(lRow && lRow.date);
+    if (!dateInfo) return null;
+    var parsed = Parser.parseLabLine(lRow.text, dateInfo);
+    return parsed ? Storage.normalizeLabEntry(parsed) : null;
+  }
+
   function statusLabel(st) {
     if (st === 'new') return 'Novo';
     if (st === 'merge') return 'Mesclar';
@@ -568,23 +1022,21 @@
 
   function updateReviewIndicatorsOnly() {
     var bed = Storage.getActiveBed(state);
-    var existing = bed ? bed.readings : [];
-    var normalizedRows = reviewState.rows.map(rowFromEditable);
-    var statuses = Storage.previewMergeStatus(existing, normalizedRows);
-
     var counts = { new: 0, merge: 0, duplicate: 0, invalid: 0 };
-    var tbody = $('reviewTableBody');
-    var trs = tbody.querySelectorAll('tr[data-row-idx]');
 
+    // 1. Hourly readings
+    var normalizedRows = reviewState.rows.map(rowFromEditable);
+    var rowStatuses = Storage.previewMergeStatus(bed ? bed.readings : [], normalizedRows);
+    var tbody = $('reviewTableBody');
+    var trs = tbody ? tbody.querySelectorAll('tr[data-row-idx]') : [];
     for (var i = 0; i < trs.length; i++) {
-      var st = statuses[i] || 'invalid';
+      var st = rowStatuses[i] || 'invalid';
       counts[st] = (counts[st] || 0) + 1;
       var badge = trs[i].querySelector('.status-pill');
       if (badge) {
         badge.className = 'status-pill ' + st;
         badge.textContent = statusLabel(st);
       }
-
       var warnings = Parser.getReadingWarnings(normalizedRows[i]);
       var inputs = trs[i].querySelectorAll('input[data-field]');
       for (var j = 0; j < inputs.length; j++) {
@@ -597,6 +1049,53 @@
           inputs[j].classList.toggle('warn', Boolean(warnings[f]));
           inputs[j].title = warnings[f] || '';
         }
+      }
+    }
+
+    // 2. Daily controls (# CONTROLES)
+    var normalizedControls = reviewState.controls.map(controlFromEditable);
+    var ctrlStatuses = Storage.previewDailyControlsMergeStatus(bed ? (bed.dailyControls || []) : [], normalizedControls);
+    var cBody = $('reviewControlsBody');
+    var cTrs = cBody ? cBody.querySelectorAll('tr[data-ctrl-idx]') : [];
+    for (var c = 0; c < cTrs.length; c++) {
+      var cst = ctrlStatuses[c] || 'invalid';
+      counts[cst] = (counts[cst] || 0) + 1;
+      var cBadge = cTrs[c].querySelector('.status-pill');
+      if (cBadge) {
+        cBadge.className = 'status-pill ' + cst;
+        cBadge.textContent = statusLabel(cst);
+      }
+      var cDateInput = cTrs[c].querySelector('input[data-cfield="date"]');
+      if (cDateInput) {
+        var cBad = !Parser.parseDateOnly(reviewState.controls[c].date);
+        cDateInput.classList.toggle('warn', cBad);
+        cDateInput.title = cBad ? 'Formato esperado: DD/MM/AAAA' : '';
+      }
+    }
+
+    // 3. Labs (#LAB)
+    var normalizedLabs = reviewState.labs.map(labFromEditable);
+    var labStatuses = Storage.previewLabsMergeStatus(bed ? (bed.labs || []) : [], normalizedLabs);
+    var lList = $('reviewLabsList');
+    var lCards = lList ? lList.querySelectorAll('[data-lab-idx]') : [];
+    for (var l = 0; l < lCards.length; l++) {
+      var lst = labStatuses[l] || 'invalid';
+      counts[lst] = (counts[lst] || 0) + 1;
+      var lBadge = lCards[l].querySelector('.status-pill');
+      if (lBadge) {
+        lBadge.className = 'status-pill ' + lst;
+        lBadge.textContent = statusLabel(lst);
+      }
+      var lDateInput = lCards[l].querySelector('input[data-lfield="date"]');
+      if (lDateInput) {
+        var lBad = !Parser.parseDateOnly(reviewState.labs[l].date);
+        lDateInput.classList.toggle('warn', lBad);
+      }
+      var chipPreview = lCards[l].querySelector('.lab-chip-grid');
+      if (chipPreview) {
+        chipPreview.innerHTML = normalizedLabs[l]
+          ? renderLabChipsHtml(normalizedLabs[l])
+          : '<span class="list-row-sub" style="font-size:11.5px;">Nenhum exame reconhecido nesta linha.</span>';
       }
     }
 
@@ -615,6 +1114,23 @@
   }
 
   function renderReviewTable() {
+    var hourlySec = $('reviewHourlySection');
+    var controlsSec = $('reviewControlsSection');
+    var labsSec = $('reviewLabsSection');
+
+    var showHourly = reviewState.rows.length > 0 || (reviewState.controls.length === 0 && reviewState.labs.length === 0);
+    if (hourlySec) hourlySec.hidden = !showHourly;
+    if (controlsSec) controlsSec.hidden = reviewState.controls.length === 0;
+    if (labsSec) labsSec.hidden = reviewState.labs.length === 0;
+
+    if ($('reviewControlsTitle')) {
+      $('reviewControlsTitle').textContent = 'Controles diários (' + reviewState.controls.length + ')';
+    }
+    if ($('reviewLabsTitle')) {
+      $('reviewLabsTitle').textContent = 'Exames laboratoriais — #LAB (' + reviewState.labs.length + ')';
+    }
+
+    // 1. Hourly table
     var tbody = $('reviewTableBody');
     var html = '';
     for (var i = 0; i < reviewState.rows.length; i++) {
@@ -635,35 +1151,109 @@
     }
     tbody.innerHTML = html;
 
-    var inputs = tbody.querySelectorAll('input[data-field]');
-    for (var k = 0; k < inputs.length; k++) {
-      inputs[k].addEventListener('input', function () {
+    tbody.querySelectorAll('input[data-field]').forEach(function (inp) {
+      inp.addEventListener('input', function () {
         var tr = this.closest('tr[data-row-idx]');
         if (!tr) return;
         var idx = parseInt(tr.getAttribute('data-row-idx'), 10);
-        var field = this.getAttribute('data-field');
         if (reviewState.rows[idx]) {
-          reviewState.rows[idx][field] = this.value;
+          reviewState.rows[idx][this.getAttribute('data-field')] = this.value;
           updateReviewIndicatorsOnly();
         }
       });
+    });
+    tbody.querySelectorAll('[data-del-row]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        reviewState.rows.splice(parseInt(this.getAttribute('data-del-row'), 10), 1);
+        renderReviewTable();
+      });
+    });
+
+    // 2. Daily controls table
+    var cBody = $('reviewControlsBody');
+    if (cBody) {
+      var ch = '';
+      for (var c = 0; c < reviewState.controls.length; c++) {
+        var dc = reviewState.controls[c];
+        ch +=
+          '<tr data-ctrl-idx="' + c + '">' +
+          '<td><span class="status-pill new">Novo</span></td>' +
+          '<td><input type="text" class="review-input dt tabular" style="width:104px;" data-cfield="date" value="' + escapeHtml(dc.date || '') + '" placeholder="DD/MM/AAAA"></td>' +
+          '<td><input type="text" class="review-input" style="width:110px;" data-cfield="temp" value="' + escapeHtml(dc.temp || '') + '" placeholder="AFEBRIL"></td>' +
+          '<td><input type="text" class="review-input num tabular" style="width:74px;" data-cfield="fc" value="' + escapeHtml(dc.fc || '') + '"></td>' +
+          '<td><input type="text" class="review-input num tabular" style="width:78px;" data-cfield="pas" value="' + escapeHtml(dc.pas || '') + '"></td>' +
+          '<td><input type="text" class="review-input num tabular" style="width:74px;" data-cfield="pad" value="' + escapeHtml(dc.pad || '') + '"></td>' +
+          '<td><input type="text" class="review-input num tabular" style="width:72px;" data-cfield="spo2" value="' + escapeHtml(dc.spo2 || '') + '"></td>' +
+          '<td><input type="text" class="review-input num tabular" style="width:76px;" data-cfield="fr" value="' + escapeHtml(dc.fr || '') + '"></td>' +
+          '<td><button type="button" class="review-del-btn" data-del-ctrl-row="' + c + '" aria-label="Remover controle">×</button></td>' +
+          '</tr>';
+      }
+      cBody.innerHTML = ch;
+
+      cBody.querySelectorAll('input[data-cfield]').forEach(function (inp) {
+        inp.addEventListener('input', function () {
+          var tr = this.closest('tr[data-ctrl-idx]');
+          if (!tr) return;
+          var idx = parseInt(tr.getAttribute('data-ctrl-idx'), 10);
+          if (reviewState.controls[idx]) {
+            reviewState.controls[idx][this.getAttribute('data-cfield')] = this.value;
+            updateReviewIndicatorsOnly();
+          }
+        });
+      });
+      cBody.querySelectorAll('[data-del-ctrl-row]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          reviewState.controls.splice(parseInt(this.getAttribute('data-del-ctrl-row'), 10), 1);
+          renderReviewTable();
+        });
+      });
     }
 
-    var delBtns = tbody.querySelectorAll('[data-del-row]');
-    for (var d = 0; d < delBtns.length; d++) {
-      delBtns[d].addEventListener('click', function () {
-        var idx = parseInt(this.getAttribute('data-del-row'), 10);
-        reviewState.rows.splice(idx, 1);
-        renderReviewTable();
+    // 3. Labs list cards
+    var lList = $('reviewLabsList');
+    if (lList) {
+      var lh = '';
+      for (var l = 0; l < reviewState.labs.length; l++) {
+        var lb = reviewState.labs[l];
+        lh +=
+          '<div class="review-lab-card" data-lab-idx="' + l + '">' +
+          '<div class="review-lab-head">' +
+          '<div class="review-lab-meta">' +
+          '<span class="status-pill new">Novo</span>' +
+          '<input type="text" class="review-input dt tabular review-lab-date" style="width:108px;" data-lfield="date" value="' + escapeHtml(lb.date || '') + '" placeholder="DD/MM/AAAA">' +
+          '</div>' +
+          '<button type="button" class="review-del-btn" data-del-lab-row="' + l + '" aria-label="Remover exame">×</button>' +
+          '</div>' +
+          '<textarea class="review-lab-text" data-lfield="text">' + escapeHtml(lb.text || '') + '</textarea>' +
+          '<div class="lab-chip-grid" style="margin-top:6px;"></div>' +
+          '</div>';
+      }
+      lList.innerHTML = lh;
+
+      lList.querySelectorAll('[data-lfield]').forEach(function (inp) {
+        inp.addEventListener('input', function () {
+          var card = this.closest('[data-lab-idx]');
+          if (!card) return;
+          var idx = parseInt(card.getAttribute('data-lab-idx'), 10);
+          if (reviewState.labs[idx]) {
+            reviewState.labs[idx][this.getAttribute('data-lfield')] = this.value;
+            updateReviewIndicatorsOnly();
+          }
+        });
+      });
+      lList.querySelectorAll('[data-del-lab-row]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          reviewState.labs.splice(parseInt(this.getAttribute('data-del-lab-row'), 10), 1);
+          renderReviewTable();
+        });
       });
     }
 
     updateReviewIndicatorsOnly();
   }
 
-  function openReviewModal(readings, opts) {
-    var o = opts || {};
-    reviewState.rows = (readings || []).map(function (r) {
+  function mapHourlyToEditable(readings) {
+    return (readings || []).map(function (r) {
       return {
         datetime: r.datetime || '',
         glicemia: r.glicemia !== null && r.glicemia !== undefined ? Parser.formatIntOrNum(r.glicemia) : '',
@@ -675,6 +1265,42 @@
         fr: r.fr !== null && r.fr !== undefined ? Parser.formatIntOrNum(r.fr) : ''
       };
     });
+  }
+
+  function mapControlsToEditable(controls) {
+    return (controls || []).map(function (dc) {
+      return {
+        date: dc.date || '',
+        temp: formatTempControlInput(dc),
+        fc: formatRangeInput(dc.fcMin, dc.fcMax),
+        pas: formatRangeInput(dc.pasMin, dc.pasMax),
+        pad: formatRangeInput(dc.padMin, dc.padMax),
+        spo2: formatRangeInput(dc.spo2Min, dc.spo2Max),
+        fr: formatFrControlInput(dc),
+        hgtEntries: Array.isArray(dc.hgtEntries) ? dc.hgtEntries.slice() : []
+      };
+    });
+  }
+
+  function mapLabsToEditable(labs) {
+    return (labs || []).map(function (lab) {
+      return {
+        date: lab.date || '',
+        text: formatLabBodyForEdit(lab)
+      };
+    });
+  }
+
+  function openReviewModal(parsedOrReadings, opts) {
+    var o = opts || {};
+    var isArray = Array.isArray(parsedOrReadings);
+    var readings = isArray ? parsedOrReadings : ((parsedOrReadings && parsedOrReadings.readings) || []);
+    var dailyControls = isArray ? [] : ((parsedOrReadings && parsedOrReadings.dailyControls) || []);
+    var labs = isArray ? [] : ((parsedOrReadings && parsedOrReadings.labs) || []);
+
+    reviewState.rows = mapHourlyToEditable(readings);
+    reviewState.controls = mapControlsToEditable(dailyControls);
+    reviewState.labs = mapLabsToEditable(labs);
     reviewState.previewDataUrl = o.previewDataUrl || null;
     reviewState.meta = o.meta || null;
     reviewState.reconstructedText = o.reconstructedText || '';
@@ -705,9 +1331,10 @@
       rawDetails.hidden = true;
     }
 
-    $('reviewSubtitle').textContent = reviewState.rows.length > 0
-      ? 'Confira ou edite qualquer campo antes de salvar. Campos em âmbar estão fora da faixa esperada.'
-      : 'Nenhuma linha completa foi detectada automaticamente. Você pode adicionar uma linha manualmente ou revisar o texto reconstruído abaixo.';
+    var totalFound = reviewState.rows.length + reviewState.controls.length + reviewState.labs.length;
+    $('reviewSubtitle').textContent = totalFound > 0
+      ? 'Confira ou edite qualquer campo antes de salvar. Campos em âmbar precisam de revisão.'
+      : 'Nenhuma linha completa foi detectada automaticamente. Você pode adicionar uma linha manualmente ou revisar o texto abaixo.';
 
     renderReviewTable();
     openModal('modalReview');
@@ -746,7 +1373,7 @@
           '<div><strong>' + escapeHtml(b.leito) + '</strong>' +
           (b.tag ? ' <span class="tag-badge">' + escapeHtml(b.tag) + '</span>' : '') +
           (isCur ? ' <span class="status-pill new">Atual</span>' : '') +
-          '<div class="list-row-sub tabular">' + b.readings.length + (b.readings.length === 1 ? ' aferição' : ' aferições') + '</div></div>' +
+          '<div class="list-row-sub tabular">' + escapeHtml(bedCountsText(b)) + '</div></div>' +
           '<button type="button" class="chip-btn" data-mgr-select="' + escapeHtml(b.id) + '">Abrir</button>' +
           '</div>' +
           '<div class="bed-mgr-actions">' +
@@ -772,7 +1399,7 @@
           '<div class="bed-mgr-top">' +
           '<div><strong>' + escapeHtml(ab.leito) + '</strong>' +
           (ab.tag ? ' <span class="tag-badge">' + escapeHtml(ab.tag) + '</span>' : '') +
-          '<div class="list-row-sub tabular">' + ab.readings.length + (ab.readings.length === 1 ? ' aferição' : ' aferições') + '</div></div>' +
+          '<div class="list-row-sub tabular">' + escapeHtml(bedCountsText(ab)) + '</div></div>' +
           '</div>' +
           '<div class="bed-mgr-actions">' +
           '<button type="button" class="chip-btn" data-mgr-restore="' + escapeHtml(ab.id) + '">Restaurar</button>' +
@@ -803,7 +1430,7 @@
         var id = this.getAttribute('data-mgr-clear');
         var b = Storage.getBedById(state, id);
         if (!b) return;
-        if (confirm('Limpar todas as ' + b.readings.length + ' aferições de "' + b.leito + '" mantendo o leito ativo?')) {
+        if (confirm('Limpar todos os registros (' + bedCountsText(b) + ') de "' + b.leito + '" mantendo o leito ativo?')) {
           Storage.clearBedReadings(state, id);
           showToast('Leito limpo para novo paciente.', 'success');
           renderBedManagerLists();
@@ -1250,26 +1877,18 @@
     // Re-parse edited raw text inside review modal
     $('btnReparseRawText').addEventListener('click', function () {
       var raw = $('reviewRawText').value;
-      var reparsed = Parser.parseVitalsText(raw);
+      var reparsed = Parser.parseEvolutionNote(raw);
       reviewState.reconstructedText = raw;
-      reviewState.rows = reparsed.map(function (r) {
-        return {
-          datetime: r.datetime || '',
-          glicemia: r.glicemia !== null && r.glicemia !== undefined ? Parser.formatIntOrNum(r.glicemia) : '',
-          temp: r.temp !== null && r.temp !== undefined ? Parser.formatTempInput(r.temp) : '',
-          fc: r.fc !== null && r.fc !== undefined ? Parser.formatIntOrNum(r.fc) : '',
-          pas: r.pas !== null && r.pas !== undefined ? Parser.formatIntOrNum(r.pas) : '',
-          pad: r.pad !== null && r.pad !== undefined ? Parser.formatIntOrNum(r.pad) : '',
-          spo2: r.spo2 !== null && r.spo2 !== undefined ? Parser.formatIntOrNum(r.spo2) : '',
-          fr: r.fr !== null && r.fr !== undefined ? Parser.formatIntOrNum(r.fr) : ''
-        };
-      });
+      reviewState.rows = mapHourlyToEditable(reparsed.readings);
+      reviewState.controls = mapControlsToEditable(reparsed.dailyControls);
+      reviewState.labs = mapLabsToEditable(reparsed.labs);
       renderReviewTable();
+      var total = reparsed.readings.length + reparsed.dailyControls.length + reparsed.labs.length;
       showToast(
-        reparsed.length > 0
-          ? reparsed.length + ' linha(s) re-extraída(s)!'
-          : 'Nenhuma linha válida encontrada no texto editado.',
-        reparsed.length > 0 ? 'success' : 'error'
+        total > 0
+          ? total + ' item(ns) re-extraído(s)!'
+          : 'Nenhum registro válido encontrado no texto editado.',
+        total > 0 ? 'success' : 'error'
       );
     });
 
@@ -1318,15 +1937,16 @@
       });
     }
 
-    // Paste text mode
+    // Paste text mode (# CONTROLES / #LAB / Gemini / hourly)
     $('btnParseText').addEventListener('click', function () {
       var bed = Storage.getActiveBed(state);
       if (!bed) return showToast('Crie ou selecione um leito primeiro.', 'error');
       var raw = $('rawTextInput').value;
-      if (!raw.trim()) return showToast('Cole o texto com os sinais vitais antes de extrair.', 'error');
-      var parsed = Parser.parseVitalsText(raw);
-      if (parsed.length === 0) {
-        showToast('Nenhuma linha válida encontrada. Confira o formato ou adicione na conferência.', 'error');
+      if (!raw.trim()) return showToast('Cole o texto da evolução ou sinais vitais antes de extrair.', 'error');
+      var parsed = Parser.parseEvolutionNote(raw);
+      var total = parsed.readings.length + parsed.dailyControls.length + parsed.labs.length;
+      if (total === 0) {
+        showToast('Nenhum dado válido encontrado. Confira o formato ou adicione na conferência.', 'error');
       }
       openReviewModal(parsed, { reconstructedText: raw.trim() });
     });
@@ -1335,7 +1955,7 @@
       $('rawTextInput').focus();
     });
     $('btnFillSampleText').addEventListener('click', function () {
-      $('rawTextInput').value = SAMPLE_RAW_TEXT;
+      $('rawTextInput').value = Storage.getDemoEvolutionText();
     });
 
     // Manual form
@@ -1379,12 +1999,14 @@
       renderAll();
     });
 
-    // Demo loader
+    // Demo loader (# CONTROLES + #LAB fictícios)
     $('btnLoadDemoData').addEventListener('click', function () {
       var bed = Storage.getActiveBed(state);
       if (!bed) return;
-      var res = Storage.mergeReadings(state, bed.id, Storage.getDemoReadings());
-      showToast(res.added + ' aferições fictícias carregadas!', 'success');
+      var demo = Parser.parseEvolutionNote(Storage.getDemoEvolutionText());
+      var rc = Storage.mergeDailyControls(state, bed.id, demo.dailyControls);
+      var rl = Storage.mergeLabs(state, bed.id, demo.labs);
+      showToast(rc.added + ' controles e ' + rl.added + ' dias de exames fictícios carregados!', 'success');
       renderAll();
     });
 
@@ -1401,15 +2023,28 @@
     $('btnConfirmReviewSave').addEventListener('click', function () {
       var bed = Storage.getActiveBed(state);
       if (!bed) return;
-      var toSave = reviewState.rows.map(rowFromEditable);
-      var res = Storage.mergeReadings(state, bed.id, toSave);
+      var added = 0, merged = 0, skipped = 0, invalid = 0;
+
+      if (reviewState.rows.length > 0) {
+        var rr = Storage.mergeReadings(state, bed.id, reviewState.rows.map(rowFromEditable));
+        added += rr.added; merged += rr.merged; skipped += rr.skipped; invalid += rr.invalid;
+      }
+      if (reviewState.controls.length > 0) {
+        var rc = Storage.mergeDailyControls(state, bed.id, reviewState.controls.map(controlFromEditable));
+        added += rc.added; merged += rc.merged; skipped += rc.skipped; invalid += rc.invalid;
+      }
+      if (reviewState.labs.length > 0) {
+        var rl = Storage.mergeLabs(state, bed.id, reviewState.labs.map(labFromEditable));
+        added += rl.added; merged += rl.merged; skipped += rl.skipped; invalid += rl.invalid;
+      }
+
       closeModal('modalReview');
       var parts = [];
-      if (res.added) parts.push(res.added + (res.added === 1 ? ' adicionado' : ' adicionados'));
-      if (res.merged) parts.push(res.merged + ' mesclado(s)');
-      if (res.skipped) parts.push(res.skipped + ' duplicado(s) ignorado(s)');
-      if (res.invalid) parts.push(res.invalid + ' inválido(s)');
-      showToast(parts.length ? parts.join(' · ') : 'Nenhum registro salvo.', res.added || res.merged ? 'success' : '');
+      if (added) parts.push(added + (added === 1 ? ' adicionado' : ' adicionados'));
+      if (merged) parts.push(merged + ' mesclado(s)');
+      if (skipped) parts.push(skipped + ' duplicado(s) ignorado(s)');
+      if (invalid) parts.push(invalid + ' inválido(s)');
+      showToast(parts.length ? parts.join(' · ') : 'Nenhum registro salvo.', added || merged ? 'success' : '');
       renderAll();
     });
 
@@ -1447,6 +2082,14 @@
     });
 
     // Charts toolbar
+    document.querySelectorAll('[data-chart-scope]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        var bed = Storage.getActiveBed(state);
+        if (!bed) return;
+        Storage.updateBedPrefs(state, bed.id, { chartScope: this.getAttribute('data-chart-scope') });
+        renderChartsView(bed);
+      });
+    });
     document.querySelectorAll('[data-chart-period]').forEach(function (btn) {
       btn.addEventListener('click', function () {
         var bed = Storage.getActiveBed(state);
@@ -1455,15 +2098,26 @@
         renderChartsView(bed);
       });
     });
+    document.querySelectorAll('[data-lab-cat]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        var bed = Storage.getActiveBed(state);
+        if (!bed) return;
+        Storage.updateBedPrefs(state, bed.id, { labCategory: this.getAttribute('data-lab-cat') });
+        renderChartsView(bed);
+      });
+    });
     $('btnGoToRegistrarFromCharts').addEventListener('click', function () { switchTab('registrar'); });
     $('btnExportPng').addEventListener('click', async function () {
       var bed = Storage.getActiveBed(state);
-      if (!bed || bed.readings.length === 0) return;
+      if (!bed || bedTotalCount(bed) === 0) return;
       var btn = this;
       btn.disabled = true;
       try {
-        var period = (bed.prefs && bed.prefs.periodoGrafico) || 'all';
-        lastExportedPng = await Charts.exportCompositePng(bed, period);
+        var prefs = bed.prefs || Storage.defaultPrefs();
+        var period = prefs.periodoGrafico || 'all';
+        var scope = prefs.chartScope || 'all';
+        var labCategory = prefs.labCategory || 'all';
+        lastExportedPng = await Charts.exportCompositePng(bed, period, scope, labCategory);
         $('pngPreviewImg').src = lastExportedPng.dataUrl;
         var shareBtn = $('btnSharePngFile');
         var canShareFiles = false;
@@ -1500,6 +2154,15 @@
     });
 
     // Evolution controls
+    document.querySelectorAll('[data-ev-scope]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        var bed = Storage.getActiveBed(state);
+        if (!bed) return;
+        selectedEvolutionDay = 'all';
+        Storage.updateBedPrefs(state, bed.id, { evolucaoScope: this.getAttribute('data-ev-scope') });
+        renderEvolutionView(bed);
+      });
+    });
     document.querySelectorAll('[data-genero]').forEach(function (btn) {
       btn.addEventListener('click', function () {
         var bed = Storage.getActiveBed(state);
@@ -1527,6 +2190,15 @@
     $('btnCopyAllDays').addEventListener('click', function () {
       var txt = this.getAttribute('data-copy-text') || '';
       copyTextToClipboard(txt, 'Todos os dias copiados!');
+    });
+
+    // Records scope toggle
+    document.querySelectorAll('[data-rec-scope]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        currentRecScope = this.getAttribute('data-rec-scope') || 'controles';
+        var bed = Storage.getActiveBed(state);
+        if (bed) renderRecordsView(bed);
+      });
     });
 
     // Backup modal actions
@@ -1565,7 +2237,8 @@
       validatedBackup = check.backup;
       errEl.hidden = true;
       var s = check.summary;
-      statusEl.textContent = 'Backup válido: ' + s.bedsCount + ' leito(s) (' + s.activeCount + ' ativo(s), ' + s.archivedCount + ' arquivado(s)) e ' + s.readingsCount + ' aferição(ões).';
+      statusEl.textContent = 'Backup válido: ' + s.bedsCount + ' leito(s) (' + s.activeCount + ' ativo(s), ' + s.archivedCount + ' arquivado(s)), ' +
+        (s.controlsCount || 0) + ' controle(s), ' + (s.labsCount || 0) + ' exame(s) e ' + s.readingsCount + ' aferição(ões).';
       statusEl.hidden = false;
       actionsEl.hidden = false;
     });
@@ -1573,16 +2246,24 @@
       if (!validatedBackup) return;
       var res = Storage.restoreBackup(state, validatedBackup, 'merge');
       $('backupExportTextarea').value = Storage.exportBackupJSON(state);
-      showToast('Mesclado: ' + res.bedsAdded + ' leito(s), ' + res.readingsAdded + ' nova(s), ' + res.readingsMerged + ' completada(s).', 'success');
+      showToast(
+        'Mesclado: ' + res.bedsAdded + ' leito(s), ' + (res.controlsAdded || 0) + ' controle(s), ' +
+        (res.labsAdded || 0) + ' exame(s), ' + res.readingsAdded + ' aferição(ões).',
+        'success'
+      );
       closeModal('modalBackup');
       renderAll();
     });
     $('btnRestoreReplace').addEventListener('click', function () {
       if (!validatedBackup) return;
-      if (!confirm('Substituir TODOS os leitos e sinais vitais atuais pelo backup colado?')) return;
+      if (!confirm('Substituir TODOS os leitos, controles e exames atuais pelo backup colado?')) return;
       var res = Storage.restoreBackup(state, validatedBackup, 'replace');
       selectedEvolutionDay = 'all';
-      showToast('Backup restaurado: ' + res.bedsAdded + ' leito(s), ' + res.readingsAdded + ' aferição(ões).', 'success');
+      showToast(
+        'Backup restaurado: ' + res.bedsAdded + ' leito(s), ' + (res.controlsAdded || 0) + ' controle(s), ' +
+        (res.labsAdded || 0) + ' exame(s), ' + res.readingsAdded + ' aferição(ões).',
+        'success'
+      );
       closeModal('modalBackup');
       renderAll();
     });

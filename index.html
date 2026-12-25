@@ -92,14 +92,14 @@
         <button type="button" role="tab" id="modeBtnOcr" data-entry-mode="ocr" aria-selected="false">Foto (OCR)</button>
       </div>
 
-      <!-- Mode: Paste Text (Default - Gemini / Escanear Texto) -->
+      <!-- Mode: Paste Text (Default - #CONTROLES / #LAB / Gemini) -->
       <div id="entryPaneText" class="card">
-        <h3 class="card-title">Colar dados (Gemini ou prontuário)</h3>
-        <p class="card-desc">Aceita resposta do <strong>Gemini</strong> (linhas com <code>|</code>, tabela Markdown, lista ou JSON), "Escanear Texto" do celular ou texto bruto do prontuário.</p>
+        <h3 class="card-title">Colar evolução (#CONTROLES / #LAB)</h3>
+        <p class="card-desc">Cole direto o bloco <strong># CONTROLES</strong> e <strong>#LAB</strong> da evolução (com ou sem ano), ou resposta do <strong>Gemini</strong> (<code>|</code>, Markdown, lista ou JSON).</p>
 
         <div class="gemini-helper">
           <div class="gemini-helper-head">
-            <span class="gemini-helper-badge">Fluxo rápido com Gemini</span>
+            <span class="gemini-helper-badge">Fluxo rápido com Gemini (opcional)</span>
           </div>
           <p class="gemini-helper-desc">Envie a foto ou print da tabela no Gemini com este prompt e cole a resposta abaixo:</p>
           <button type="button" class="btn btn-secondary btn-sm" id="btnCopyGeminiPrompt">
@@ -113,8 +113,8 @@
         </div>
 
         <div class="field">
-          <label for="rawTextInput">Cole o texto com os sinais vitais</label>
-          <textarea id="rawTextInput" class="textarea" placeholder="Ex.:&#10;20/12/2026 06:15 | 64 | 36.7 | 74 | 112/70 | 96 | 16&#10;20/12/2026 12:30 | 148 | 38.2 | 98 | 132/84 | 94 | 22&#10;&#10;Ou lista / tabela Markdown / texto bruto do prontuário"></textarea>
+          <label for="rawTextInput">Cole # CONTROLES, #LAB ou sinais horários</label>
+          <textarea id="rawTextInput" class="textarea" placeholder="# CONTROLES&#10;(11/12): AFEBRIL | FC 61-79 BPM | PAS 110-163 MMHG | PAD 60-93 MMHG | SPO2 94-99%&#10;&#10;#LAB&#10;(14/12/2026): HB 15,25 HT 44,31 | LEUCO 11660 | PLAQ 374800 | CR 0,7 | PCR 27,0"></textarea>
         </div>
 
         <button type="button" class="btn btn-primary" id="btnParseText">Extrair e Conferir</button>
@@ -267,13 +267,19 @@
       <!-- Optional fictional demo loader when current bed is empty -->
       <div class="card" id="demoHelperCard">
         <h3 class="card-title">Quer testar gráficos e evolução agora?</h3>
-        <p class="card-desc">Carregue 3 dias de sinais vitais fictícios (incluindo pico febril, taquipneia e HGT alterado) neste leito para testar.</p>
+        <p class="card-desc">Carregue controles diários e exames (#LAB) fictícios (com pico febril e hemocultura) neste leito para testar.</p>
         <button type="button" class="btn btn-secondary btn-sm" id="btnLoadDemoData">Carregar exemplo fictício</button>
       </div>
     </section>
 
     <!-- TAB 2: GRÁFICOS -->
     <section id="viewGraficos" class="tab-view" hidden>
+      <div class="segmented" role="group" aria-label="Tipo de gráfico" style="margin-bottom:10px;">
+        <button type="button" data-chart-scope="all" class="active">Tudo</button>
+        <button type="button" data-chart-scope="vitals">Controles</button>
+        <button type="button" data-chart-scope="labs">Exames (Lab)</button>
+      </div>
+
       <div class="charts-toolbar">
         <div class="segmented" role="group" aria-label="Filtro de período">
           <button type="button" data-chart-period="3d">3 dias</button>
@@ -294,76 +300,97 @@
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><polyline points="7 14 11 10 15 13 20 7"/></svg>
         </div>
         <h3>Ainda sem gráficos neste leito</h3>
-        <p>Adicione aferições na aba Registrar (print, texto ou manual) para visualizar as curvas cronológicas.</p>
-        <button type="button" class="btn btn-primary btn-sm" id="btnGoToRegistrarFromCharts" style="width:auto;">Registrar sinais vitais</button>
+        <p>Cole # CONTROLES e #LAB (ou sinais horários) na aba Registrar para visualizar as curvas cronológicas.</p>
+        <button type="button" class="btn btn-primary btn-sm" id="btnGoToRegistrarFromCharts" style="width:auto;">Registrar dados</button>
       </div>
 
-      <div id="chartsStack">
-        <article class="chart-card">
-          <div class="chart-header">
-            <div>
-              <h3 class="chart-title">Temperatura (°C)</h3>
-              <p class="chart-sub">Linha vermelha pontilhada em 37,8 °C (febre)</p>
+      <div id="vitalsChartsSection">
+        <p class="section-divider-label" id="vitalsSectionLabel" hidden>Controles / Sinais Vitais</p>
+        <div id="chartsStack">
+          <article class="chart-card">
+            <div class="chart-header">
+              <div>
+                <h3 class="chart-title">Temperatura (°C)</h3>
+                <p class="chart-sub" id="tempChartSub">Linha vermelha pontilhada em 37,8 °C (febre)</p>
+              </div>
+              <span class="chart-stat tabular" id="statTemp">—</span>
             </div>
-            <span class="chart-stat tabular" id="statTemp">—</span>
-          </div>
-          <div class="chart-canvas-wrap"><canvas id="chartTemp"></canvas></div>
-          <div class="chart-empty-note" hidden>Sem aferições de temperatura neste período.</div>
-        </article>
+            <div class="temp-status-strip" id="tempStatusStrip" hidden></div>
+            <div class="chart-canvas-wrap"><canvas id="chartTemp"></canvas></div>
+            <div class="chart-empty-note" hidden>Sem aferições de temperatura neste período.</div>
+          </article>
 
-        <article class="chart-card">
-          <div class="chart-header">
-            <div>
-              <h3 class="chart-title">Pressão Arterial (mmHg)</h3>
-              <p class="chart-sub">PAS (azul) e PAD (índigo) com faixa entre curvas</p>
+          <article class="chart-card">
+            <div class="chart-header">
+              <div>
+                <h3 class="chart-title">Pressão Arterial (mmHg)</h3>
+                <p class="chart-sub" id="paChartSub">PAS (azul) e PAD (índigo) com faixa entre curvas</p>
+              </div>
+              <span class="chart-stat tabular" id="statPa">—</span>
             </div>
-            <span class="chart-stat tabular" id="statPa">—</span>
-          </div>
-          <div class="chart-canvas-wrap"><canvas id="chartPa"></canvas></div>
-          <div class="chart-empty-note" hidden>Sem aferições de pressão arterial neste período.</div>
-        </article>
+            <div class="chart-canvas-wrap"><canvas id="chartPa"></canvas></div>
+            <div class="chart-empty-note" hidden>Sem aferições de pressão arterial neste período.</div>
+          </article>
 
-        <article class="chart-card">
-          <div class="chart-header">
-            <div>
-              <h3 class="chart-title">Frequência Cardíaca (bpm)</h3>
-              <p class="chart-sub">Destaque em vermelho para FC &lt; 60 ou &gt; 100 bpm</p>
+          <article class="chart-card">
+            <div class="chart-header">
+              <div>
+                <h3 class="chart-title">Frequência Cardíaca (bpm)</h3>
+                <p class="chart-sub" id="fcChartSub">Destaque em vermelho para FC &lt; 60 ou &gt; 100 bpm</p>
+              </div>
+              <span class="chart-stat tabular" id="statFc">—</span>
             </div>
-            <span class="chart-stat tabular" id="statFc">—</span>
-          </div>
-          <div class="chart-canvas-wrap"><canvas id="chartFc"></canvas></div>
-          <div class="chart-empty-note" hidden>Sem aferições de FC neste período.</div>
-        </article>
+            <div class="chart-canvas-wrap"><canvas id="chartFc"></canvas></div>
+            <div class="chart-empty-note" hidden>Sem aferições de FC neste período.</div>
+          </article>
 
-        <article class="chart-card">
-          <div class="chart-header">
-            <div>
-              <h3 class="chart-title">SpO₂ (%)</h3>
-              <p class="chart-sub">Destaque em âmbar (&lt; 95%) e vermelho (&lt; 92%)</p>
+          <article class="chart-card">
+            <div class="chart-header">
+              <div>
+                <h3 class="chart-title">SpO₂ (%)</h3>
+                <p class="chart-sub" id="spo2ChartSub">Destaque em âmbar (&lt; 95%) e vermelho (&lt; 92%)</p>
+              </div>
+              <span class="chart-stat tabular" id="statSpo2">—</span>
             </div>
-            <span class="chart-stat tabular" id="statSpo2">—</span>
-          </div>
-          <div class="chart-canvas-wrap"><canvas id="chartSpo2"></canvas></div>
-          <div class="chart-empty-note" hidden>Sem aferições de SpO₂ neste período.</div>
-        </article>
+            <div class="chart-canvas-wrap"><canvas id="chartSpo2"></canvas></div>
+            <div class="chart-empty-note" hidden>Sem aferições de SpO₂ neste período.</div>
+          </article>
 
-        <article class="chart-card">
-          <div class="chart-header">
-            <div>
-              <h3 class="chart-title">Glicemia Capilar (mg/dL)</h3>
-              <p class="chart-sub">Destaque visual para &lt; 70 (vermelho) e &gt; 140 (âmbar)</p>
+          <article class="chart-card">
+            <div class="chart-header">
+              <div>
+                <h3 class="chart-title">Glicemia Capilar (mg/dL)</h3>
+                <p class="chart-sub">Destaque visual para &lt; 70 (vermelho) e &gt; 140 (âmbar)</p>
+              </div>
+              <span class="chart-stat tabular" id="statGlicemia">—</span>
             </div>
-            <span class="chart-stat tabular" id="statGlicemia">—</span>
-          </div>
-          <div class="chart-canvas-wrap"><canvas id="chartGlicemia"></canvas></div>
-          <div class="chart-empty-note" hidden>Sem aferições de glicemia neste período.</div>
-        </article>
+            <div class="chart-canvas-wrap"><canvas id="chartGlicemia"></canvas></div>
+            <div class="chart-empty-note" hidden>Sem aferições de glicemia neste período.</div>
+          </article>
+        </div>
+      </div>
+
+      <div id="labsChartsSection" hidden>
+        <p class="section-divider-label" id="labsSectionLabel">Exames Laboratoriais (#LAB)</p>
+        <div class="lab-cat-pills" id="labCategoryPills" role="group" aria-label="Categoria de exames">
+          <button type="button" class="lab-cat-pill active" data-lab-cat="all">Todos</button>
+          <button type="button" class="lab-cat-pill" data-lab-cat="hemo">Hemo / Infec</button>
+          <button type="button" class="lab-cat-pill" data-lab-cat="renal">Renal / Elet</button>
+          <button type="button" class="lab-cat-pill" data-lab-cat="hepato">Hepático / Panc</button>
+        </div>
+        <div id="labChartsContainer"></div>
       </div>
     </section>
 
     <!-- TAB 3: EVOLUÇÃO -->
     <section id="viewEvolucao" class="tab-view" hidden>
-      <div class="card card-flush">
+      <div class="segmented" role="group" aria-label="Conteúdo do resumo" style="margin-bottom:12px;">
+        <button type="button" data-ev-scope="all" class="active">Tudo</button>
+        <button type="button" data-ev-scope="controles">Controles</button>
+        <button type="button" data-ev-scope="lab">Exames (#LAB)</button>
+      </div>
+
+      <div class="card card-flush" id="evolutionControlsOptionsCard">
         <div class="list-row">
           <div class="list-row-text">
             <span class="list-row-title">Concordância respiratória</span>
@@ -401,13 +428,13 @@
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="14" y2="17"/></svg>
         </div>
         <h3>Nenhum resumo disponível</h3>
-        <p>Adicione sinais vitais ao leito para gerar automaticamente o texto diário de evolução.</p>
+        <p>Adicione controles ou exames ao leito para gerar automaticamente o texto padronizado de evolução.</p>
       </div>
 
       <div id="evolutionContent">
         <div class="card">
           <h3 class="card-title">Texto pronto para evolução</h3>
-          <p class="card-desc">Ordem cronológica crescente (intervalos sempre <strong>MÁX-MÍN</strong>).</p>
+          <p class="card-desc" id="evolutionSubtitle">Ordem cronológica crescente (intervalos sempre <strong>MÁX-MÍN</strong>).</p>
 
           <div class="day-pills" id="evolutionDayPills" role="group" aria-label="Selecionar dia"></div>
 
@@ -424,19 +451,23 @@
           </div>
         </div>
 
-        <p class="section-label">Cópia rápida por dia</p>
+        <p class="section-label" id="evolutionDailyLabel">Cópia rápida por dia</p>
         <div class="card card-flush" id="evolutionDailyList"></div>
       </div>
     </section>
 
     <!-- TAB 4: REGISTROS -->
     <section id="viewRegistros" class="tab-view" hidden>
+      <div class="segmented" role="group" aria-label="Tipo de registro" style="margin-bottom:12px;">
+        <button type="button" data-rec-scope="controles" class="active">Controles</button>
+        <button type="button" data-rec-scope="labs">Exames (#LAB)</button>
+      </div>
       <div class="card empty-state" id="recordsEmptyState" hidden>
         <div class="empty-state-icon">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
         </div>
-        <h3>Nenhum registro neste leito</h3>
-        <p>Os horários cadastrados aparecerão aqui agrupados por data para edição ou exclusão rápida.</p>
+        <h3 id="recordsEmptyTitle">Nenhum registro neste leito</h3>
+        <p id="recordsEmptyDesc">Os registros cadastrados aparecerão aqui agrupados por data para edição ou exclusão rápida.</p>
       </div>
       <div id="recordsContainer"></div>
     </section>
@@ -485,28 +516,57 @@
         <p class="card-desc" style="margin-bottom:8px;" id="reviewSubtitle">Toque em qualquer célula para corrigir antes de salvar. Campos destacados em âmbar estão fora da faixa esperada.</p>
         <div class="review-summary-bar" id="reviewSummaryBar"></div>
 
-        <div class="review-table-wrap">
-          <table class="review-table">
-            <thead>
-              <tr>
-                <th>Status</th>
-                <th>Data / Hora</th>
-                <th>Glic.</th>
-                <th>Temp</th>
-                <th>FC</th>
-                <th>PAS</th>
-                <th>PAD</th>
-                <th>SpO₂</th>
-                <th>FR</th>
-                <th></th>
-              </tr>
-            </thead>
-            <tbody id="reviewTableBody"></tbody>
-          </table>
+        <div id="reviewHourlySection">
+          <p class="review-section-title" id="reviewHourlyTitle">Sinais vitais horários</p>
+          <div class="review-table-wrap">
+            <table class="review-table">
+              <thead>
+                <tr>
+                  <th>Status</th>
+                  <th>Data / Hora</th>
+                  <th>Glic.</th>
+                  <th>Temp</th>
+                  <th>FC</th>
+                  <th>PAS</th>
+                  <th>PAD</th>
+                  <th>SpO₂</th>
+                  <th>FR</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody id="reviewTableBody"></tbody>
+            </table>
+          </div>
+          <div class="btn-row">
+            <button type="button" class="btn btn-secondary btn-sm" id="btnAddReviewRow">+ Adicionar linha</button>
+          </div>
         </div>
 
-        <div class="btn-row">
-          <button type="button" class="btn btn-secondary btn-sm" id="btnAddReviewRow">+ Adicionar linha</button>
+        <div id="reviewControlsSection" hidden>
+          <p class="review-section-title" id="reviewControlsTitle">Controles diários (# CONTROLES)</p>
+          <div class="review-table-wrap">
+            <table class="review-table">
+              <thead>
+                <tr>
+                  <th>Status</th>
+                  <th>Data</th>
+                  <th>Temp</th>
+                  <th>FC</th>
+                  <th>PAS</th>
+                  <th>PAD</th>
+                  <th>SpO₂</th>
+                  <th>FR</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody id="reviewControlsBody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div id="reviewLabsSection" hidden>
+          <p class="review-section-title" id="reviewLabsTitle">Exames laboratoriais (#LAB)</p>
+          <div id="reviewLabsList"></div>
         </div>
 
         <details class="collapsible" id="reviewImageDetails" hidden>
@@ -720,6 +780,7 @@
   <script src="./vendor/tesseract.min.js"></script>
 
   <!-- App modules -->
+  <script src="./js/labs.js"></script>
   <script src="./js/parser.js"></script>
   <script src="./js/storage.js"></script>
   <script src="./js/ocr.js"></script>

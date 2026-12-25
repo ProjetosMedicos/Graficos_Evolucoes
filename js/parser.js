@@ -1306,6 +1306,540 @@
     };
   }
 
+  /* ================= #CONTROLES & #LAB EVOLUTION NOTE PARSER ================= */
+
+  function getLabs() {
+    if (root.SinaisVitais && root.SinaisVitais.Labs) {
+      return root.SinaisVitais.Labs;
+    }
+    if (typeof require === 'function') {
+      return require('./labs.js');
+    }
+    throw new Error('Labs module not loaded');
+  }
+
+  function inferYearInfo(rawText, referenceDate) {
+    var s = String(rawText || '');
+    var yearCounts = Object.create(null);
+    var brYears = s.match(/\b\d{1,2}\/\d{1,2}\/(20\d{2})\b/g) || [];
+    for (var i = 0; i < brYears.length; i++) {
+      var m = brYears[i].match(/(20\d{2})$/);
+      if (m) yearCounts[m[1]] = (yearCounts[m[1]] || 0) + 1;
+    }
+    var isoYears = s.match(/\b(20\d{2})-\d{1,2}-\d{1,2}\b/g) || [];
+    for (var j = 0; j < isoYears.length; j++) {
+      var m2 = isoYears[j].match(/^(20\d{2})/);
+      if (m2) yearCounts[m2[1]] = (yearCounts[m2[1]] || 0) + 1;
+    }
+
+    var anchorYear = (referenceDate instanceof Date ? referenceDate.getFullYear() : new Date().getFullYear());
+    var bestCount = 0;
+    Object.keys(yearCounts).forEach(function (yStr) {
+      var y = parseInt(yStr, 10);
+      var cnt = yearCounts[yStr];
+      if (cnt > bestCount || (cnt === bestCount && y > anchorYear)) {
+        bestCount = cnt;
+        anchorYear = y;
+      }
+    });
+
+    // Check Dec/Jan rollover across date tokens in the note
+    var hasLateYear = false;
+    var hasEarlyYear = false;
+    var dayMonthRe = /\b(\d{1,2})\/(\d{1,2})(?:\/(20\d{2}))?\b/g;
+    var dm;
+    while ((dm = dayMonthRe.exec(s)) !== null) {
+      var month = parseInt(dm[2], 10);
+      if (month >= 11 && month <= 12) hasLateYear = true;
+      if (month >= 1 && month <= 2) hasEarlyYear = true;
+    }
+
+    return {
+      anchorYear: anchorYear,
+      hasRollover: hasLateYear && hasEarlyYear
+    };
+  }
+
+  function parseDateOnly(dateStr, yearInfoOrDefault) {
+    if (!dateStr) return null;
+    var s = String(dateStr).trim().replace(/^[(\s]+|[)\s:]+$/g, '');
+    var anchorYear;
+    var hasRollover = false;
+    if (yearInfoOrDefault && typeof yearInfoOrDefault === 'object') {
+      anchorYear = yearInfoOrDefault.anchorYear;
+      hasRollover = Boolean(yearInfoOrDefault.hasRollover);
+    } else if (typeof yearInfoOrDefault === 'number') {
+      anchorYear = yearInfoOrDefault;
+    } else {
+      anchorYear = new Date().getFullYear();
+    }
+
+    var day, month, year;
+    var isoM = s.match(/^(20\d{2})-(\d{1,2})-(\d{1,2})$/);
+    if (isoM) {
+      year = parseInt(isoM[1], 10);
+      month = parseInt(isoM[2], 10);
+      day = parseInt(isoM[3], 10);
+    } else {
+      var fullM = s.match(/^(\d{1,2})[\/.\-](\d{1,2})[\/.\-](\d{2,4})$/);
+      var shortM = !fullM ? s.match(/^(\d{1,2})[\/.\-](\d{1,2})$/) : null;
+      if (fullM) {
+        day = parseInt(fullM[1], 10);
+        month = parseInt(fullM[2], 10);
+        year = parseInt(fullM[3], 10);
+        if (fullM[3].length === 2) year = 2000 + year;
+      } else if (shortM) {
+        day = parseInt(shortM[1], 10);
+        month = parseInt(shortM[2], 10);
+        year = (hasRollover && month >= 11) ? (anchorYear - 1) : anchorYear;
+      } else {
+        return null;
+      }
+    }
+
+    if (year < 2000 || year > 2100 || month < 1 || month > 12 || day < 1 || day > 31) {
+      return null;
+    }
+    var dt = new Date(year, month - 1, day, 12, 0, 0, 0);
+    if (dt.getFullYear() !== year || dt.getMonth() !== month - 1 || dt.getDate() !== day) {
+      return null;
+    }
+    return {
+      date: pad2(day) + '/' + pad2(month) + '/' + String(year),
+      ts: dt.getTime()
+    };
+  }
+
+  function parseMinMaxPair(aStr, bStr, isTemp) {
+    var a = parseNumeric(aStr, isTemp);
+    if (a === null) return null;
+    if (bStr === undefined || bStr === null || bStr === '') {
+      return { min: a, max: a };
+    }
+    var b = parseNumeric(bStr, isTemp);
+    if (b === null) return { min: a, max: a };
+    return { min: Math.min(a, b), max: Math.max(a, b) };
+  }
+
+  function hasAnyControlData(dc) {
+    if (!dc) return false;
+    return Boolean(
+      dc.tempStatus !== null ||
+      dc.tempPeak !== null ||
+      dc.tempMin !== null ||
+      dc.tempMax !== null ||
+      dc.frStatus !== null ||
+      dc.frMin !== null ||
+      dc.frMax !== null ||
+      dc.fcMin !== null ||
+      dc.fcMax !== null ||
+      dc.pasMin !== null ||
+      dc.pasMax !== null ||
+      dc.padMin !== null ||
+      dc.padMax !== null ||
+      dc.spo2Min !== null ||
+      dc.spo2Max !== null ||
+      (Array.isArray(dc.hgtEntries) && dc.hgtEntries.length > 0)
+    );
+  }
+
+  function parseDailyControlLine(bodyText, dateInfo) {
+    if (!dateInfo || !dateInfo.date) return null;
+    var s = String(bodyText || '')
+      .replace(/\*\*|__/g, '')
+      .replace(/[\u2013\u2014\u2212]/g, '-')
+      .replace(/(\d)\s*,\s*(\d)/g, '$1.$2')
+      .trim();
+    if (!s) return null;
+
+    var up = s.toUpperCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '');
+
+    var dc = {
+      date: dateInfo.date,
+      ts: dateInfo.ts,
+      tempStatus: null,
+      tempPeak: null,
+      tempMin: null,
+      tempMax: null,
+      frStatus: null,
+      frMin: null,
+      frMax: null,
+      fcMin: null,
+      fcMax: null,
+      pasMin: null,
+      pasMax: null,
+      padMin: null,
+      padMax: null,
+      spo2Min: null,
+      spo2Max: null,
+      hgtEntries: []
+    };
+
+    // Temperature status & numeric values
+    var peakMatch = up.match(/FEBRIL\s*\(?\s*(?:PICO\s*)?(\d{2}(?:\.\d+)?)\s*(?:°?\s*C|º?\s*C)?\s*\)?/);
+    if (peakMatch) {
+      dc.tempStatus = 'febril';
+      dc.tempPeak = parseNumeric(peakMatch[1], true);
+      dc.tempMax = dc.tempPeak;
+    } else if (/\bAFEBRIL\b/.test(up)) {
+      dc.tempStatus = 'afebril';
+    } else if (/\bFEBRIL\b|\bSUBFEBRIL\b|\bHIPERTERMIA\b/.test(up)) {
+      dc.tempStatus = 'febril';
+    }
+
+    var tempRangeM = up.match(/\b(?:TEMP(?:ERATURA)?|TAX)\s*\.?\s*[:=]?\s*(\d{2}(?:\.\d+)?)(?:\s*-\s*(\d{2}(?:\.\d+)?))?/);
+    if (tempRangeM) {
+      var tr = parseMinMaxPair(tempRangeM[1], tempRangeM[2], true);
+      if (tr) {
+        dc.tempMin = tr.min;
+        dc.tempMax = tr.max;
+        if (dc.tempPeak === null) dc.tempPeak = tr.max;
+        if (dc.tempStatus === null) dc.tempStatus = tr.max >= 37.8 ? 'febril' : 'afebril';
+      }
+    }
+
+    // Respiration status & numeric FR
+    var frRangeM = up.match(/\bF\.?\s*R\.?\s*[:=]?\s*(\d{1,2})(?:\s*-\s*(\d{1,2}))?\s*(?:I?RPM)?/);
+    if (frRangeM) {
+      var frr = parseMinMaxPair(frRangeM[1], frRangeM[2], false);
+      if (frr && frr.max <= 70) {
+        dc.frMin = frr.min;
+        dc.frMax = frr.max;
+      }
+    }
+    if (/\bTAQUIPNEIC[AO]\b/.test(up)) {
+      dc.frStatus = 'taquipneica';
+    } else if (/\bEUPNEIC[AO]\b/.test(up)) {
+      dc.frStatus = 'eupneica';
+    } else if (dc.frMax !== null) {
+      dc.frStatus = dc.frMax > 20 ? 'taquipneica' : 'eupneica';
+    }
+
+    // FC
+    var fcM = up.match(/\bF\.?\s*C\.?\s*[:=]?\s*(\d{2,3})(?:\s*-\s*(\d{2,3}))?\s*(?:BPM)?/);
+    if (fcM) {
+      var fcr = parseMinMaxPair(fcM[1], fcM[2], false);
+      if (fcr) {
+        dc.fcMin = fcr.min;
+        dc.fcMax = fcr.max;
+      }
+    }
+
+    // PAS & PAD (handles "PAS: 130-150 MMHG", "PAS 140-120MMHG", "PAS 120")
+    var pasM = up.match(/\bP\.?\s*A\.?\s*S\.?\s*[:=]?\s*(\d{2,3})(?:\s*-\s*(\d{2,3}))?\s*(?:MMHG)?/);
+    if (pasM) {
+      var pasr = parseMinMaxPair(pasM[1], pasM[2], false);
+      if (pasr) {
+        dc.pasMin = pasr.min;
+        dc.pasMax = pasr.max;
+      }
+    }
+    var padM = up.match(/\bP\.?\s*A\.?\s*D\.?\s*[:=]?\s*(\d{2,3})(?:\s*-\s*(\d{2,3}))?\s*(?:MMHG)?/);
+    if (padM) {
+      var padr = parseMinMaxPair(padM[1], padM[2], false);
+      if (padr) {
+        dc.padMin = padr.min;
+        dc.padMax = padr.max;
+      }
+    }
+
+    // Fallback PA 120/80 or PA 120x80 when PAS/PAD aren't separate
+    if (dc.pasMin === null && dc.padMin === null) {
+      var paM = up.match(/\bP\.?\s*A\.?\s*[:=]?\s*(\d{2,3})\s*[\/X×]\s*(\d{2,3})/);
+      if (paM) {
+        var cPas = parseNumeric(paM[1], false);
+        var cPad = parseNumeric(paM[2], false);
+        if (cPas !== null && cPad !== null) {
+          dc.pasMin = cPas; dc.pasMax = cPas;
+          dc.padMin = cPad; dc.padMax = cPad;
+        }
+      }
+    }
+
+    // SpO2
+    var spo2M = up.match(/\b(?:SPO2|SAT(?:O2)?)\s*[:=]?\s*(\d{2,3})(?:\s*-\s*(\d{2,3}))?\s*%?/);
+    if (spo2M) {
+      var sp = parseMinMaxPair(spo2M[1], spo2M[2], false);
+      if (sp) {
+        dc.spo2Min = sp.min;
+        dc.spo2Max = sp.max;
+      }
+    }
+
+    // Optional HGT / Glicemia entries (e.g. "HGT 98 (06:00) / 172* (12:00)" or "HGT 110-165")
+    var hgtSegM = s.match(/\b(?:HGT|GLIC(?:EMIA)?|DEXTRO)\s*[:=]?\s*([^|]+)/i);
+    if (hgtSegM && hgtSegM[1] && !/^\s*-\s*$/.test(hgtSegM[1])) {
+      var hgtPart = hgtSegM[1].trim();
+      var timedRe = /(\d{2,3})\*?\s*\(\s*(\d{1,2}:\d{2})\s*\)/g;
+      var tm;
+      while ((tm = timedRe.exec(hgtPart)) !== null) {
+        var hv = parseNumeric(tm[1], false);
+        if (hv !== null) dc.hgtEntries.push({ value: hv, time: tm[2] });
+      }
+      if (dc.hgtEntries.length === 0) {
+        var plainHgtM = hgtPart.match(/^(\d{2,3})\*?(?:\s*-\s*(\d{2,3})\*?)?/);
+        if (plainHgtM) {
+          var h1 = parseNumeric(plainHgtM[1], false);
+          if (h1 !== null) dc.hgtEntries.push({ value: h1, time: '' });
+          if (plainHgtM[2]) {
+            var h2 = parseNumeric(plainHgtM[2], false);
+            if (h2 !== null && h2 !== h1) dc.hgtEntries.push({ value: h2, time: '' });
+          }
+        }
+      }
+    }
+
+    return hasAnyControlData(dc) ? dc : null;
+  }
+
+  var LAB_STOPWORDS = {
+    BPM: true, MMHG: true, RPM: true, IRPM: true, MRPM: true,
+    PAS: true, PAD: true, PAM: true, PA: true, FC: true, FR: true,
+    SPO2: true, SAT: true, TEMP: true, TAX: true, PICO: true,
+    DIA: true, HGT: true, DE: true, DO: true, DA: true, COM: true,
+    POR: true, EM: true, NO: true, NA: true, AS: true, OS: true,
+    AFEBRIL: true, FEBRIL: true, EUPNEICA: true, EUPNEICO: true
+  };
+
+  function parseLabLine(bodyText, dateInfo) {
+    if (!dateInfo || !dateInfo.date) return null;
+    var Labs = getLabs();
+    var s = String(bodyText || '')
+      .replace(/\*\*|__/g, '')
+      .replace(/[\u00A0\t]+/g, ' ')
+      .trim();
+    if (!s) return null;
+
+    var values = {};
+    var notes = [];
+    // Split on | or / (note: labs use / as field delimiter, e.g. "LEUCO 11470/ PLAQ 192800")
+    var segments = s.split(/[|\/]+/);
+
+    for (var i = 0; i < segments.length; i++) {
+      var seg = segments[i].trim();
+      if (!seg) continue;
+
+      // 1. Check qualitative exam note first (e.g. "HEMOCULTURA Não houve crescimento")
+      var qual = Labs.matchQualitativeLabel(seg);
+      if (qual) {
+        notes.push(qual);
+        continue;
+      }
+
+      // 2. Scan all "KEY[:] VALUE" pairs inside segment (handles space-only lists like "HB 15,25 HT 44,31 RDW 11,90")
+      var pairRe = /([A-Za-zÀ-ÿ][A-Za-zÀ-ÿ0-9.+-]{0,18})\s*[:=]?\s*(\d+(?:[.,]\d+)*)/g;
+      var m;
+      while ((m = pairRe.exec(seg)) !== null) {
+        var rawKey = m[1];
+        var rawVal = m[2];
+        var resolved = Labs.resolveLabCode(rawKey);
+        if (resolved) {
+          var num = Labs.parseLabNumeric(rawVal, resolved);
+          if (num !== null && Number.isFinite(num)) {
+            values[resolved] = num;
+          }
+        } else {
+          var folded = rawKey.toUpperCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[.:]+$/g, '');
+          if (/^[A-Z]{2,8}$/.test(folded) && !LAB_STOPWORDS[folded]) {
+            var unkNum = Labs.parseLabNumeric(rawVal, folded);
+            if (unkNum !== null && Number.isFinite(unkNum)) {
+              values[folded] = unkNum;
+            }
+          }
+        }
+      }
+    }
+
+    if (Object.keys(values).length === 0 && notes.length === 0) {
+      return null;
+    }
+    return {
+      date: dateInfo.date,
+      ts: dateInfo.ts,
+      values: values,
+      notes: notes
+    };
+  }
+
+  function looksLikeControlLine(body) {
+    return /\b(?:AFEBRIL|FEBRIL|EUPNEIC[AO]|TAQUIPNEIC[AO]|F\.?\s*C\.?|P\.?\s*A\.?\s*S|P\.?\s*A\.?\s*D|SPO2|BPM|MMHG|F\.?\s*R\.?)\b/i.test(body);
+  }
+
+  function looksLikeLabLine(body) {
+    return /\b(?:HB|HGB|HT|HTC|HCT|RDW|LEUCO|LEUC|PLAQ|PLT|PCR|BT|BD|BI|TGO|TGP|AST|ALT|LDH|DHL|FA|GGT|CR|CREAT|UR|UREIA|NA|SODIO|K|POTASSIO|CL|CLORO|MG|MAGNESIO|AMILASE|LIPASE|ALB|RNI|INR|HEMOCULTURA|UROCULTURA|CULTURA)\b/i.test(body);
+  }
+
+  function mergeDailyControlInto(target, inc) {
+    var keys = [
+      'tempStatus', 'tempPeak', 'tempMin', 'tempMax',
+      'frStatus', 'frMin', 'frMax',
+      'fcMin', 'fcMax', 'pasMin', 'pasMax', 'padMin', 'padMax',
+      'spo2Min', 'spo2Max'
+    ];
+    for (var i = 0; i < keys.length; i++) {
+      var k = keys[i];
+      if ((target[k] === null || target[k] === undefined) && inc[k] !== null && inc[k] !== undefined) {
+        target[k] = inc[k];
+      }
+    }
+    if (Array.isArray(inc.hgtEntries) && inc.hgtEntries.length > 0) {
+      if (!Array.isArray(target.hgtEntries)) target.hgtEntries = [];
+      for (var h = 0; h < inc.hgtEntries.length; h++) {
+        var entry = inc.hgtEntries[h];
+        var dup = target.hgtEntries.some(function (x) { return x.value === entry.value && x.time === entry.time; });
+        if (!dup) target.hgtEntries.push(entry);
+      }
+    }
+  }
+
+  function mergeLabInto(target, inc) {
+    if (inc.values) {
+      Object.keys(inc.values).forEach(function (k) {
+        if ((target.values[k] === null || target.values[k] === undefined) && inc.values[k] !== null && inc.values[k] !== undefined && Number.isFinite(inc.values[k])) {
+          target.values[k] = inc.values[k];
+        }
+      });
+    }
+    if (Array.isArray(inc.notes) && inc.notes.length > 0) {
+      if (!Array.isArray(target.notes)) target.notes = [];
+      for (var n = 0; n < inc.notes.length; n++) {
+        var note = inc.notes[n];
+        var exists = target.notes.some(function (x) {
+          return x.label === note.label && x.text.toLowerCase() === note.text.toLowerCase();
+        });
+        if (!exists) target.notes.push(note);
+      }
+    }
+  }
+
+  function parseEvolutionNote(rawText, options) {
+    var raw = String(rawText || '').trim();
+    if (!raw) {
+      return { readings: [], dailyControls: [], labs: [], mode: 'empty' };
+    }
+    var opts = options || {};
+    var yearInfo = inferYearInfo(raw, opts.referenceDate);
+
+    // Quick path: JSON array/object
+    var jsonRows = tryParseJsonVitals(raw);
+    if (jsonRows && jsonRows.length > 0) {
+      return { readings: jsonRows, dailyControls: [], labs: [], mode: 'hourly' };
+    }
+
+    var lines = raw.replace(/\r\n?/g, '\n').split('\n');
+    var section = null; // 'controles' | 'lab' | null
+    var sawSectionHeader = false;
+    var dailyControlsMap = Object.create(null);
+    var dailyControls = [];
+    var labsMap = Object.create(null);
+    var labs = [];
+    var hourlyLines = [];
+
+    var lineDateOnlyRe = /^\s*(?:[-*•]\s+)?\(?\s*((?:20\d{2}-\d{1,2}-\d{1,2})|(?:\d{1,2}[\/.\-]\d{1,2}(?:[\/.\-]\d{2,4})?))\s*\)?\s*[:\-–—]?\s+(.+)$/;
+    var hasTimeAfterDateRe = /^(?:20\d{2}-\d{1,2}-\d{1,2}|\d{1,2}[\/.\-]\d{1,2}[\/.\-]\d{2,4})\s*(?:[Tt]|[àa]s\b|[-—,|])?\s*[0-2]?\d\s*(?:[:;.,]|h)\s*[0-5]\d\b/i;
+
+    for (var i = 0; i < lines.length; i++) {
+      var line = lines[i].trim();
+      if (!line) continue;
+
+      // Section headers
+      var cleanHdr = line.replace(/\*\*|__/g, '').trim();
+      if (/^#+\s*(?:CONTROLES?|SINAIS\s*VITAIS|SSVV)\b/i.test(cleanHdr) || /^(?:CONTROLES?|SINAIS\s*VITAIS|SSVV)\s*:?\s*$/i.test(cleanHdr)) {
+        section = 'controles';
+        sawSectionHeader = true;
+        continue;
+      }
+      if (/^#+\s*(?:LAB(?:ORAT[OÓ]RIO)?|EXAMES?(?:\s*LAB(?:ORATORIAIS)?)?)\b/i.test(cleanHdr) || /^(?:LAB(?:ORAT[OÓ]RIO)?|EXAMES?(?:\s*LAB(?:ORATORIAIS)?)?)\s*:?\s*$/i.test(cleanHdr)) {
+        section = 'lab';
+        sawSectionHeader = true;
+        continue;
+      }
+
+      // Check if line starts with a full date + time (hourly vital reading)
+      var strippedStart = line.replace(/^\s*(?:[-*•]\s+)?\**\s*/, '');
+      if (hasTimeAfterDateRe.test(strippedStart)) {
+        hourlyLines.push(line);
+        continue;
+      }
+
+      // Check if line starts with date-only pattern: "(11/12): ...", "(14/12/2026): ...", "11/12: ..."
+      var m = line.replace(/\*\*|__/g, '').match(lineDateOnlyRe);
+      if (m) {
+        var dateToken = m[1];
+        var body = m[2].trim();
+        var isCtrl = section === 'controles';
+        var isLab = section === 'lab';
+
+        // If no header yet (or line looks strongly like the other category), auto-detect safely
+        if (!isCtrl && !isLab) {
+          var ctrlScore = looksLikeControlLine(body) ? 1 : 0;
+          var labScore = looksLikeLabLine(body) ? 1 : 0;
+          if (ctrlScore && !labScore) isCtrl = true;
+          else if (labScore && !ctrlScore) isLab = true;
+          else if (ctrlScore && labScore) {
+            isCtrl = /\b(?:AFEBRIL|FEBRIL|BPM|MMHG|SPO2)\b/i.test(body);
+            isLab = !isCtrl;
+          }
+        }
+
+        var dateInfo = parseDateOnly(dateToken, yearInfo);
+        if (dateInfo && isCtrl) {
+          var dc = parseDailyControlLine(body, dateInfo);
+          if (dc) {
+            if (!dailyControlsMap[dc.date]) {
+              dailyControlsMap[dc.date] = dc;
+              dailyControls.push(dc);
+            } else {
+              mergeDailyControlInto(dailyControlsMap[dc.date], dc);
+            }
+            continue;
+          }
+        }
+        if (dateInfo && isLab) {
+          var lab = parseLabLine(body, dateInfo);
+          if (lab) {
+            if (!labsMap[lab.date]) {
+              labsMap[lab.date] = lab;
+              labs.push(lab);
+            } else {
+              mergeLabInto(labsMap[lab.date], lab);
+            }
+            continue;
+          }
+        }
+      }
+
+      // Otherwise keep line in hourly bucket (could be table/bullet list/EMR text)
+      hourlyLines.push(line);
+    }
+
+    var readings = [];
+    if (dailyControls.length === 0 && labs.length === 0 && !sawSectionHeader) {
+      // Pure hourly/table/Gemini/EMR input — delegate completely for 100% backward compatibility
+      readings = parseVitalsText(raw);
+    } else if (hourlyLines.length > 0) {
+      readings = parseVitalsText(hourlyLines.join('\n'));
+    }
+
+    readings.sort(function (a, b) { return a.ts - b.ts; });
+    dailyControls.sort(function (a, b) { return a.ts - b.ts; });
+    labs.sort(function (a, b) { return a.ts - b.ts; });
+
+    var mode = 'mixed';
+    if (dailyControls.length > 0 && labs.length === 0 && readings.length === 0) mode = 'controles';
+    else if (labs.length > 0 && dailyControls.length === 0 && readings.length === 0) mode = 'lab';
+    else if (readings.length > 0 && dailyControls.length === 0 && labs.length === 0) mode = 'hourly';
+
+    return {
+      readings: readings,
+      dailyControls: dailyControls,
+      labs: labs,
+      mode: mode
+    };
+  }
+
   var api = {
     VITAL_FIELDS: VITAL_FIELDS,
     INT_FIELDS: INT_FIELDS,
@@ -1313,6 +1847,8 @@
     recoverDroppedDecimal: recoverDroppedDecimal,
     parseDateTime: parseDateTime,
     parseCanonicalDateTime: parseCanonicalDateTime,
+    parseDateOnly: parseDateOnly,
+    inferYearInfo: inferYearInfo,
     dateKeyFromDatetime: dateKeyFromDatetime,
     timePartFromDatetime: timePartFromDatetime,
     formatTempPt: formatTempPt,
@@ -1325,6 +1861,9 @@
     reconstructRowsFromOcrData: reconstructRowsFromOcrData,
     reconstructLinesFromOcrData: reconstructLinesFromOcrData,
     parseVitalsText: parseVitalsText,
+    parseDailyControlLine: parseDailyControlLine,
+    parseLabLine: parseLabLine,
+    parseEvolutionNote: parseEvolutionNote,
     parseOcrData: parseOcrData
   };
 
