@@ -3,6 +3,89 @@
 
   var activeVitalCharts = {};
   var activeLabCharts = [];
+  var outsideListenerBound = false;
+
+  function getAllActiveCharts() {
+    var list = [];
+    Object.keys(activeVitalCharts).forEach(function (k) {
+      if (activeVitalCharts[k]) list.push(activeVitalCharts[k]);
+    });
+    for (var i = 0; i < activeLabCharts.length; i++) {
+      if (activeLabCharts[i]) list.push(activeLabCharts[i]);
+    }
+    return list;
+  }
+
+  function isTooltipVisible(chart) {
+    return Boolean(
+      chart &&
+      chart.tooltip &&
+      chart.tooltip.opacity > 0 &&
+      chart.tooltip.dataPoints &&
+      chart.tooltip.dataPoints.length > 0
+    );
+  }
+
+  function clearChartTooltip(chart) {
+    if (!chart) return;
+    try {
+      chart._lastEvent = null;
+      chart.setActiveElements([]);
+      if (chart.tooltip && typeof chart.tooltip.setActiveElements === 'function') {
+        chart.tooltip.setActiveElements([], { x: 0, y: 0 });
+      }
+      chart.update('none');
+    } catch (_) {}
+  }
+
+  function isPointInLegend(chart, ev) {
+    var leg = chart && chart.legend;
+    if (!leg || !leg.options || !leg.options.display) return false;
+    return ev.x >= leg.left && ev.x <= leg.right && ev.y >= leg.top && ev.y <= leg.bottom;
+  }
+
+  function dismissAllTooltipsExcept(keepChart) {
+    var all = getAllActiveCharts();
+    for (var i = 0; i < all.length; i++) {
+      var c = all[i];
+      if (c === keepChart) continue;
+      if (isTooltipVisible(c)) {
+        clearChartTooltip(c);
+      }
+    }
+  }
+
+  function ensureOutsideDismissListener() {
+    if (outsideListenerBound || typeof document === 'undefined') return;
+    outsideListenerBound = true;
+    document.addEventListener('pointerdown', function (e) {
+      var target = e && e.target;
+      var all = getAllActiveCharts();
+      for (var i = 0; i < all.length; i++) {
+        var c = all[i];
+        if (!c || !c.canvas) continue;
+        if (isTooltipVisible(c) && !c.canvas.contains(target)) {
+          clearChartTooltip(c);
+        }
+      }
+    }, { passive: true });
+  }
+
+  function tooltipTogglePlugin() {
+    return {
+      id: 'tooltipTogglePlugin',
+      beforeEvent: function (chart, args) {
+        var ev = args && args.event;
+        if (!ev || args.replay || ev.type !== 'click') return;
+        if (isPointInLegend(chart, ev)) return;
+        if (isTooltipVisible(chart)) {
+          clearChartTooltip(chart);
+          return false;
+        }
+        dismissAllTooltipsExcept(chart);
+      }
+    };
+  }
 
   function getParser() {
     if (root.SinaisVitais && root.SinaisVitais.Parser) {
@@ -424,6 +507,7 @@
       responsive: !forExport,
       maintainAspectRatio: false,
       animation: forExport ? false : { duration: 220 },
+      events: forExport ? [] : ['click'],
       interaction: { mode: 'index', axis: 'x', intersect: false },
       layout: { padding: { top: 8, right: 12, bottom: 2, left: 4 } },
       plugins: {
@@ -846,6 +930,7 @@
   function renderVitalCharts(bed, period, canvasMap, statMap, uiHooks) {
     if (typeof root.Chart === 'undefined') throw new Error('Chart.js não encontrado.');
     destroyVitalCharts();
+    ensureOutsideDismissListener();
     var info = buildVitalDatasetInfo(bed, period);
     var chartKeys = ['temp', 'pa', 'fc', 'spo2', 'glicemia'];
     var hooks = uiHooks || {};
@@ -882,6 +967,7 @@
       if (emptyNote) emptyNote.hidden = true;
 
       var cfg = buildVitalChartConfig(key, info, false);
+      cfg.plugins = (cfg.plugins || []).concat([tooltipTogglePlugin()]);
       activeVitalCharts[key] = new root.Chart(canvas.getContext('2d'), cfg);
     }
 
@@ -936,6 +1022,7 @@
       responsive: !forExport,
       maintainAspectRatio: false,
       animation: forExport ? false : { duration: 220 },
+      events: forExport ? [] : ['click'],
       interaction: { mode: 'index', axis: 'x', intersect: false },
       layout: { padding: { top: 8, right: 12, bottom: 2, left: 4 } },
       scales: baseScales(bounds, {
@@ -1077,6 +1164,8 @@
       var canvas = containerEl.querySelector('canvas[data-lab-panel="' + panels[k].key + '"]');
       if (!canvas) continue;
       var cfg = buildLabChartConfig(panels[k], labItems, bounds, false);
+      cfg.plugins = (cfg.plugins || []).concat([tooltipTogglePlugin()]);
+      ensureOutsideDismissListener();
       activeLabCharts.push(new root.Chart(canvas.getContext('2d'), cfg));
     }
 

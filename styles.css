@@ -43,7 +43,7 @@
   --safe-left: env(safe-area-inset-left, 0px);
   --safe-right: env(safe-area-inset-right, 0px);
 
-  --nav-h: 56px;
+  --nav-h: 50px;
   --tab-h: 64px;
   --max-w: 680px;
 }
@@ -121,21 +121,21 @@ select:focus-visible {
 .brand-group {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   min-width: 0;
 }
 
 .brand-icon {
-  width: 30px;
-  height: 30px;
-  border-radius: 8px;
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
   flex-shrink: 0;
   box-shadow: 0 1px 3px rgba(0, 122, 255, 0.28);
 }
 
 .app-title {
   margin: 0;
-  font-size: 18px;
+  font-size: 17px;
   font-weight: 700;
   letter-spacing: -0.02em;
   white-space: nowrap;
@@ -143,12 +143,16 @@ select:focus-visible {
   text-overflow: ellipsis;
 }
 
-.offline-dot-label {
-  display: block;
+.offline-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: var(--radius-pill);
+  background: var(--orange-soft);
+  color: var(--orange-text);
   font-size: 11px;
-  font-weight: 500;
-  color: var(--label-secondary);
-  margin-top: -1px;
+  font-weight: 700;
+  flex-shrink: 0;
 }
 
 .header-actions {
@@ -159,18 +163,18 @@ select:focus-visible {
 }
 
 .icon-btn {
-  min-width: 40px;
-  height: 40px;
-  padding: 0 10px;
-  border-radius: 10px;
+  min-width: 36px;
+  height: 34px;
+  padding: 0 9px;
+  border-radius: 9px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 5px;
+  gap: 4px;
   color: var(--tint);
   font-size: 13px;
   font-weight: 600;
-  background: rgba(255, 255, 255, 0.72);
+  background: rgba(255, 255, 255, 0.78);
   border: 0.5px solid var(--separator);
   transition: background-color 0.15s ease, transform 0.1s ease;
 }
@@ -181,8 +185,8 @@ select:focus-visible {
 }
 
 .icon-btn svg {
-  width: 19px;
-  height: 19px;
+  width: 17px;
+  height: 17px;
   flex-shrink: 0;
 }
 
@@ -416,22 +420,22 @@ select:focus-visible {
 /* Privacy Banner */
 .privacy-note {
   display: flex;
-  align-items: flex-start;
-  gap: 9px;
-  padding: 11px 13px;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 11px;
   border-radius: 13px;
   background: rgba(52, 199, 89, 0.1);
   color: #165B29;
-  font-size: 12.5px;
-  line-height: 1.38;
-  margin-bottom: 12px;
+  font-size: 12px;
+  line-height: 1.35;
+  margin-bottom: 10px;
 }
 
 .privacy-note svg {
-  width: 17px;
-  height: 17px;
+  width: 15px;
+  height: 15px;
   flex-shrink: 0;
-  margin-top: 1px;
+  margin-top: 0;
 }
 
 .warning-note {
@@ -1019,22 +1023,27 @@ select:focus-visible {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
-  flex-wrap: wrap;
+  gap: 8px;
+  flex-wrap: nowrap;
 }
 
 .period-badge {
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 600;
   color: var(--label-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
 }
 
 .export-btn {
   width: auto;
-  min-height: 40px;
-  padding: 8px 14px;
-  font-size: 13.5px;
+  min-height: 36px;
+  padding: 6px 12px;
+  font-size: 13px;
   border-radius: 10px;
+  flex-shrink: 0;
 }
 
 .chart-card {

@@ -1,22 +1,22 @@
 'use strict';
 
-var SHELL_CACHE = 'sinais-vitais-shell-v6';
+var SHELL_CACHE = 'sinais-vitais-shell-v7';
 var OCR_CACHE = 'sinais-vitais-ocr-v1';
 
 var SHELL_ASSETS = [
   './',
   './index.html',
-  './styles.css?v=6',
+  './styles.css?v=7',
   './manifest.webmanifest',
   './vendor/chart.umd.min.js',
   './vendor/tesseract.min.js',
-  './js/labs.js?v=6',
-  './js/storage.js?v=6',
-  './js/parser.js?v=6',
-  './js/ocr.js?v=6',
-  './js/charts.js?v=6',
-  './js/summary.js?v=6',
-  './js/app.js?v=6',
+  './js/labs.js?v=7',
+  './js/storage.js?v=7',
+  './js/parser.js?v=7',
+  './js/ocr.js?v=7',
+  './js/charts.js?v=7',
+  './js/summary.js?v=7',
+  './js/app.js?v=7',
   './icons/icon.svg',
   './icons/apple-touch-icon-180.png',
   './icons/icon-192.png',
