@@ -3,11 +3,12 @@
 
   var Storage = root.SinaisVitais.Storage;
   var Parser = root.SinaisVitais.Parser;
-  var Labs = root.SinaisVitais.Labs;
+  var Labs = (root.SinaisVitais && root.SinaisVitais.Labs) || null;
   var OCR = root.SinaisVitais.OCR;
   var Charts = root.SinaisVitais.Charts;
   var Summary = root.SinaisVitais.Summary;
 
+  var APP_VERSION = 'v6';
   var state = Storage.loadState();
   var currentTab = 'registrar';
   var currentEntryMode = 'text';
@@ -144,12 +145,15 @@
 
   function updateOnlineLabel() {
     var lbl = $('localStatusLabel');
-    if (!lbl) return;
-    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-      lbl.textContent = 'Offline · dados salvos localmente';
-    } else {
-      lbl.textContent = '100% local · sem nomes';
+    if (lbl) {
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        lbl.textContent = 'Offline · dados salvos localmente · ' + APP_VERSION;
+      } else {
+        lbl.textContent = '100% local · sem nomes · ' + APP_VERSION;
+      }
     }
+    var verBadge = $('appVersionBadge');
+    if (verBadge) verBadge.textContent = APP_VERSION;
   }
 
   function setManualNow() {
@@ -1876,20 +1880,28 @@
 
     // Re-parse edited raw text inside review modal
     $('btnReparseRawText').addEventListener('click', function () {
-      var raw = $('reviewRawText').value;
-      var reparsed = Parser.parseEvolutionNote(raw);
-      reviewState.reconstructedText = raw;
-      reviewState.rows = mapHourlyToEditable(reparsed.readings);
-      reviewState.controls = mapControlsToEditable(reparsed.dailyControls);
-      reviewState.labs = mapLabsToEditable(reparsed.labs);
-      renderReviewTable();
-      var total = reparsed.readings.length + reparsed.dailyControls.length + reparsed.labs.length;
-      showToast(
-        total > 0
-          ? total + ' item(ns) re-extraído(s)!'
-          : 'Nenhum registro válido encontrado no texto editado.',
-        total > 0 ? 'success' : 'error'
-      );
+      try {
+        if (!Labs || typeof Parser.parseEvolutionNote !== 'function') {
+          showToast('Versão incompleta em cache. Abra Backup → Atualizar app agora.', 'error');
+          return;
+        }
+        var raw = $('reviewRawText').value;
+        var reparsed = Parser.parseEvolutionNote(raw);
+        reviewState.reconstructedText = raw;
+        reviewState.rows = mapHourlyToEditable(reparsed.readings);
+        reviewState.controls = mapControlsToEditable(reparsed.dailyControls);
+        reviewState.labs = mapLabsToEditable(reparsed.labs);
+        renderReviewTable();
+        var total = reparsed.readings.length + reparsed.dailyControls.length + reparsed.labs.length;
+        showToast(
+          total > 0
+            ? total + ' item(ns) re-extraído(s)!'
+            : 'Nenhum registro válido encontrado no texto editado.',
+          total > 0 ? 'success' : 'error'
+        );
+      } catch (err) {
+        showToast('Erro ao re-extrair texto: ' + (err && err.message ? err.message : err), 'error');
+      }
     });
 
     // OCR upload triggers
@@ -1939,16 +1951,23 @@
 
     // Paste text mode (# CONTROLES / #LAB / Gemini / hourly)
     $('btnParseText').addEventListener('click', function () {
-      var bed = Storage.getActiveBed(state);
-      if (!bed) return showToast('Crie ou selecione um leito primeiro.', 'error');
-      var raw = $('rawTextInput').value;
-      if (!raw.trim()) return showToast('Cole o texto da evolução ou sinais vitais antes de extrair.', 'error');
-      var parsed = Parser.parseEvolutionNote(raw);
-      var total = parsed.readings.length + parsed.dailyControls.length + parsed.labs.length;
-      if (total === 0) {
-        showToast('Nenhum dado válido encontrado. Confira o formato ou adicione na conferência.', 'error');
+      try {
+        var bed = Storage.getActiveBed(state);
+        if (!bed) return showToast('Crie ou selecione um leito primeiro.', 'error');
+        var raw = $('rawTextInput').value;
+        if (!raw.trim()) return showToast('Cole o texto da evolução ou sinais vitais antes de extrair.', 'error');
+        if (!Labs || typeof Parser.parseEvolutionNote !== 'function') {
+          return showToast('Versão incompleta em cache. Abra Backup → Atualizar app agora.', 'error');
+        }
+        var parsed = Parser.parseEvolutionNote(raw);
+        var total = parsed.readings.length + parsed.dailyControls.length + parsed.labs.length;
+        if (total === 0) {
+          showToast('Nenhum dado válido encontrado. Confira o formato ou adicione na conferência.', 'error');
+        }
+        openReviewModal(parsed, { reconstructedText: raw.trim() });
+      } catch (err) {
+        showToast('Erro ao processar texto: ' + (err && err.message ? err.message : err), 'error');
       }
-      openReviewModal(parsed, { reconstructedText: raw.trim() });
     });
     $('btnClearRawText').addEventListener('click', function () {
       $('rawTextInput').value = '';
@@ -2267,6 +2286,24 @@
       closeModal('modalBackup');
       renderAll();
     });
+    if ($('btnForceAppRefresh')) {
+      $('btnForceAppRefresh').addEventListener('click', async function () {
+        var btn = this;
+        btn.disabled = true;
+        btn.textContent = 'Atualizando...';
+        try {
+          if (typeof caches !== 'undefined' && caches.keys) {
+            var keys = await caches.keys();
+            await Promise.all(keys.map(function (k) { return caches.delete(k); }));
+          }
+          if (navigator.serviceWorker && navigator.serviceWorker.getRegistrations) {
+            var regs = await navigator.serviceWorker.getRegistrations();
+            await Promise.all(regs.map(function (r) { return r.unregister(); }));
+          }
+        } catch (_) {}
+        location.replace(location.pathname + '?refresh=' + Date.now());
+      });
+    }
 
     // Edit reading modal
     $('editReadingForm').addEventListener('submit', function (e) {
@@ -2336,13 +2373,27 @@
   }
 
   function registerServiceWorker() {
-    if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
-      window.addEventListener('load', function () {
-        navigator.serviceWorker.register('./sw.js').catch(function () {
-          // Silently ignore SW registration errors in restricted previews
+    if (!('serviceWorker' in navigator) || !/^https?:$/.test(location.protocol)) return;
+    var hadController = Boolean(navigator.serviceWorker.controller);
+    var reloaded = false;
+    navigator.serviceWorker.addEventListener('controllerchange', function () {
+      if (hadController && !reloaded) {
+        reloaded = true;
+        location.reload();
+      }
+    });
+    window.addEventListener('load', function () {
+      navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' }).then(function (reg) {
+        reg.update().catch(function () {});
+        document.addEventListener('visibilitychange', function () {
+          if (document.visibilityState === 'visible') {
+            reg.update().catch(function () {});
+          }
         });
+      }).catch(function () {
+        // Silently ignore SW registration errors in restricted previews
       });
-    }
+    });
   }
 
   function init() {
